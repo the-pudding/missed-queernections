@@ -1,9 +1,8 @@
 <script>
     import { base } from "$app/paths";
     import { getContext, untrack } from "svelte";
-	import { addedEvents, userId, longThemes, isAudioMuted, colors, famous } from "$runes/misc.svelte.js";    
+	import { addedEvents, userId, longThemes, isAudioMuted, colors, famous } from "$runes/misc.svelte.js";
     import * as db from "$utils/database.js";
-    import timestampData from "$data/timestamps/intro.csv?raw";
     import Quote from "$svg/icons/quote.svg";
     
     const copy = getContext("copy");
@@ -67,69 +66,110 @@
         return parseFloat(cleanStr) || 0;
     }
 
-    $effect(() => {
-        if (eventObject?.perspective === "both") {
-            const parsed = [];
+    // Strip inline transcript markers like "[00:01:00]" from the words
+    const stripTimestamps = (str = "") =>
+        str.replace(/\[\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?\]\s*/g, "").trim();
 
-            if (typeof timestampData === "string") {
-                const lines = timestampData.replace(/\r\n/g, "\n").trim().split("\n");
-                for (let i = 1; i < lines.length; i++) {
-                    const cols = lines[i].split(",").map((c) => c.trim());
-                    if (cols.length >= 3) {
-                        parsed.push({
-                            start: parseTime(cols[1]),
-                            end: parseTime(cols[2])
-                        });
-                    }
-                }
-            } else if (Array.isArray(timestampData)) {
-                for (const row of timestampData) {
-                    if (row.start && row.end) {
-                        parsed.push({
-                            start: parseTime(row.start),
-                            end: parseTime(row.end)
-                        });
-                    }
-                }
-            }
-
-            timestamps = parsed;
-        }
+    // Dialogue paragraphs: each graf has `time` (start) and optional `speaker`.
+    // A graf runs until the next graf's start; the last one runs to the end.
+    // Speaker carries over from the previous graf if omitted.
+    const dialogue = $derived.by(() => {
+        if (eventObject?.perspective !== "both" || !Array.isArray(eventObject.text)) return [];
+        let lastSpeaker = null;
+        const grafs = eventObject.text.map((graf) => {
+            const speaker = graf.speaker?.trim() || null;
+            const showSpeaker = !!speaker && speaker.toLowerCase() !== lastSpeaker?.toLowerCase();
+            if (speaker) lastSpeaker = speaker;
+            return {
+                speaker: lastSpeaker,
+                showSpeaker,
+                words: stripTimestamps(graf.words),
+                start: parseTime(graf.time)
+            };
+        });
+        return grafs.map((g, i) => ({
+            ...g,
+            end: i < grafs.length - 1 ? grafs[i + 1].start : Infinity
+        }));
     });
 
-    // Auto-play audio when blowout expands or active blowout changes
     $effect(() => {
-        const id = activeBlowoutId;
-        const currentEvent = eventObject?.event;
+        timestamps = dialogue.map(({ start, end }) => ({ start, end }));
+    });
+
+    // The global Sound toggle drives the dialogue: on = play, off = pause.
+    // Pausing (not muting) keeps the position so turning sound back on resumes.
+    $effect(() => {
+        const shouldPlay =
+            activeBlowoutId !== null &&
+            eventObject?.perspective === "both" &&
+            !isAudioMuted.value;
+        const el = audioElement;
+        eventObject?.audio; // re-run when switching between dialogue events
+        if (!el) return;
 
         untrack(() => {
-            if (id !== null && eventObject?.perspective === "both" && audioElement) {
-                currentTime = 0;
-                audioElement.play().catch((err) => {
-                    console.warn("Autoplay blocked:", err);
-                });
-            } else if (audioElement) {
-                audioElement.pause();
+            if (shouldPlay) {
+                el.play().catch((err) => console.warn("Autoplay blocked:", err));
+            } else {
+                el.pause();
             }
         });
     });
 
+    // Remember where each dialogue was left off (keyed by audio file), so
+    // closing/navigating away and coming back resumes instead of restarting.
+    const savedTimes = {};
+
+    function handleTimeUpdate() {
+        // Only record while actually playing: a src change resets to 0 while paused
+        if (audioElement && !audioElement.paused) {
+            savedTimes[audioElement.currentSrc] = audioElement.currentTime;
+        }
+    }
+
+    function handleLoadedMetadata() {
+        const t = savedTimes[audioElement?.currentSrc];
+        if (t) audioElement.currentTime = t;
+    }
+
+    function handleEnded() {
+        delete savedTimes[audioElement?.currentSrc];
+    }
+
     const activeGrafIndex = $derived.by(() => {
-        if (!timestamps.length) return -1;
+        if (!timestamps.length || isAudioMuted.value) return -1;
         return timestamps.findIndex(
             (item) => currentTime >= item.start && currentTime < item.end
         );
     });
 
-    function togglePlay() {
-		if (!audioElement) return;
+    // Auto-scroll the active paragraph into view while the audio plays
+    let captionsEl = $state(null);
 
-		if (isPaused) {
-			audioElement.play().catch(console.error);
-		} else {
-			audioElement.pause();
-		}
-	}
+    $effect(() => {
+        const index = activeGrafIndex;
+        if (index < 0 || !captionsEl) return;
+
+        untrack(() => {
+            if (isPaused) return;
+            const grafEl = captionsEl.children[index];
+            if (!grafEl) return;
+
+            // Scroll whichever container actually scrolls: the captions div
+            // if it has its own overflow, otherwise the content wrapper
+            const container =
+                captionsEl.scrollHeight > captionsEl.clientHeight ? captionsEl : wrapperEl;
+            if (!container) return;
+
+            const containerRect = container.getBoundingClientRect();
+            const grafRect = grafEl.getBoundingClientRect();
+            const offset =
+                grafRect.top - containerRect.top - container.clientHeight / 2 + grafRect.height / 2;
+
+            container.scrollBy({ top: offset, behavior: "smooth" });
+        });
+    });
 
     function handleAddClick() {
         if (!blowoutData) return;
@@ -279,33 +319,17 @@
                 {/if}
                 <div class="date-theme-wrapper">
                     {#if eventObject.perspective == "both"}
-                        <div class="audio-controls">
-                            <button
-                                class="play-pause-btn"
-                                onclick={togglePlay}
-                                aria-label={isPaused ? "Start dialogue" : "Pause dialogue"}
-                            >
-                                {#if isPaused}
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                                        <path d="M8 5v14l11-7z" />
-                                    </svg>
-                                    <span>Start Dialogue</span>
-                                {:else}
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                                        <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
-                                    </svg>
-                                    <span>Pause Dialogue</span>
-                                {/if}
-                            </button>
-                            <audio
-                                bind:this={audioElement}
-                                bind:currentTime={currentTime}
-                                bind:paused={isPaused}
-                                muted={isAudioMuted.value}
-                                src={eventObject.audio ? `${base}/assets/audio/convos/${eventObject.audio}` : `${base}/assets/audio/convos/convo-0.mp3`}
-                                preload="auto"
-                            ></audio>
-                        </div>
+                        <!-- Played/paused by the global Sound toggle in NEWTimeline.Nav.svelte -->
+                        <audio
+                            bind:this={audioElement}
+                            bind:currentTime={currentTime}
+                            bind:paused={isPaused}
+                            ontimeupdate={handleTimeUpdate}
+                            onloadedmetadata={handleLoadedMetadata}
+                            onended={handleEnded}
+                            src={`${base}/assets/audio/convos/${eventObject.audio}`}
+                            preload="auto"
+                        ></audio>
                     {:else}
                         <p>
                             <span class="essay-icon">{@html Quote}</span>
@@ -316,11 +340,14 @@
                     <p class="date">{eventObject.date}</p>
                 </div>
                 {#if eventObject.perspective == "both"}
-                    {#each eventObject.text as graf, i}
-                        <p class="graf" class:highlighted={i === activeGrafIndex}>
-                            <span class="speaker">{@html graf.speaker}:</span> {@html graf.words}
-                        </p>
-                    {/each}
+                    <div class="audio-captions" bind:this={captionsEl}>
+                        {#each dialogue as graf, i}
+                            <p class="graf" class:highlighted={i === activeGrafIndex}>
+                                {#if graf.showSpeaker}<span class="speaker">{@html graf.speaker}:</span>{/if}
+                                {@html graf.words}
+                            </p>
+                        {/each}
+                    </div>
                 {:else}
                         {#each eventObject.text as graf, i}
                             <p class="graf">{@html graf.value}</p>
@@ -442,6 +469,9 @@
         padding: 4rem 4rem 2rem 2rem;
         margin: 2rem;
         max-width: 800px;
+        /* Grow with content instead of stretching to the wrapper's 100svh,
+           so sticky children stay stuck for the full scroll */
+        align-self: flex-start;
         color: var(--color-bg);
         font-family: var(--sans);
         isolation: isolate;
@@ -561,42 +591,6 @@
     }
 
     /* ── Audio & Paragraph Highlighting ──────────────────────────────────── */
-    .audio-controls {
-        display: flex;
-        align-items: center;
-    }
-
-    .play-pause-btn {
-        background: var(--color-fg);
-        border: none;
-        padding: 0.8rem 1.2rem 0.8rem 1rem;
-        width: 190px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        border-radius: 50px;
-        cursor: pointer;
-        font-weight: bold;
-        color: var(--color-bg);
-        font-family: var(--marsha);
-        font-size: var(--14px);
-        text-transform: uppercase;
-        line-height: 1;
-        display: flex;
-        align-items: center;
-        gap: 0.125rem;
-        z-index: 1000;
-        transition: transform 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
-    }
-
-    .play-pause-btn:hover {
-        transform: translateY(-4px);
-    }
-
-	:global(.play-pause-btn svg) {
-		margin-top: -2px;
-	}
-
     .graf {
         font-size: var(--18px);
         line-height: 1.65;
@@ -823,8 +817,7 @@
         .date-theme-wrapper {
             flex-direction: column;
             align-items: flex-start;
-        }
-    }
+        }    }
 
     @media(max-width: 760px) {
         .blowout-content-wrapper {

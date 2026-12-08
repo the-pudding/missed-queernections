@@ -29,7 +29,6 @@
 	const hideAudioToggle = $derived(
         activeBlowoutId !== null && eventObject?.perspective !== "both"
     );
-
 	// ------------------- VARIABLES -------------------
 	let userHoveredIndex = $state(null);
 	let animatedVisibleIndex = $state(null);
