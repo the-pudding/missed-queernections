@@ -3,7 +3,6 @@
     import { getContext, untrack } from "svelte";
 	import { addedEvents, userId, longThemes, isAudioMuted, colors, famous } from "$runes/misc.svelte.js";
     import * as db from "$utils/database.js";
-    import Quote from "$svg/icons/quote.svg";
     
     const copy = getContext("copy");
 
@@ -32,6 +31,11 @@
         eventObject?.img 
             ? `url('${base}/assets/imgs/blowouts/${eventObject.img}')` 
             : 'none'
+    );
+    const videoUrl = $derived(
+        eventObject?.img
+            ? `${base}/assets/video/${eventObject.img.replace(/\.[^.]+$/, '.mp4')}`
+            : null
     );
     const blowoutTheme = $derived(
         longThemes.find(item => item.theme === eventObject?.theme)
@@ -98,17 +102,24 @@
     });
 
     // The global Sound toggle drives the dialogue: on = play, off = pause.
-    // Pausing (not muting) keeps the position so turning sound back on resumes.
+    // Pausing (not muting) keeps the position so turning sound back on resumes,
+    // but switching to a different blowout always starts from the beginning.
+    let lastBlowoutKey = null;
+
     $effect(() => {
         const shouldPlay =
             activeBlowoutId !== null &&
             eventObject?.perspective === "both" &&
             !isAudioMuted.value;
         const el = audioElement;
-        eventObject?.audio; // re-run when switching between dialogue events
+        const blowoutKey = `${activeBlowoutId}|${eventObject?.audio}`; // re-run when the blowout changes
         if (!el) return;
 
         untrack(() => {
+            if (blowoutKey !== lastBlowoutKey) {
+                lastBlowoutKey = blowoutKey;
+                el.currentTime = 0;
+            }
             if (shouldPlay) {
                 el.play().catch((err) => console.warn("Autoplay blocked:", err));
             } else {
@@ -117,31 +128,24 @@
         });
     });
 
-    // Remember where each dialogue was left off (keyed by audio file), so
-    // closing/navigating away and coming back resumes instead of restarting.
-    const savedTimes = {};
+    // Click a paragraph to jump the audio there (only while it's playing)
+    const canSeek = $derived(!isPaused && !isAudioMuted.value);
 
-    function handleTimeUpdate() {
-        // Only record while actually playing: a src change resets to 0 while paused
-        if (audioElement && !audioElement.paused) {
-            savedTimes[audioElement.currentSrc] = audioElement.currentTime;
-        }
-    }
-
-    function handleLoadedMetadata() {
-        const t = savedTimes[audioElement?.currentSrc];
-        if (t) audioElement.currentTime = t;
-    }
-
-    function handleEnded() {
-        delete savedTimes[audioElement?.currentSrc];
+    function seekToGraf(i) {
+        if (!canSeek || !audioElement || !dialogue[i]) return;
+        audioElement.currentTime = dialogue[i].start;
     }
 
     const activeGrafIndex = $derived.by(() => {
         if (!timestamps.length || isAudioMuted.value) return -1;
-        return timestamps.findIndex(
-            (item) => currentTime >= item.start && currentTime < item.end
-        );
+        // The active graf is the last one that has started. Unlike matching a
+        // start/end window, this never falls into a gap (duplicate or
+        // out-of-order timestamps), so the highlight can't blink off and on.
+        let index = -1;
+        for (let i = 0; i < timestamps.length; i++) {
+            if (timestamps[i].start <= currentTime) index = i;
+        }
+        return index;
     });
 
     // Auto-scroll the active paragraph into view while the audio plays
@@ -277,83 +281,98 @@
         <div class="blowout-content-wrapper" bind:this={wrapperEl}>
             <div class="blowout-content">
 				<div class="img-wrapper" style="--animated-gradient: {animatedGradient}">
-                	<div class="blowout-image" style="background-image: {bgImageUrl}"></div>
+                	{#if videoUrl}
+                		<video class="blowout-image" src={videoUrl} autoplay muted loop playsinline></video>
+                	{/if}
 				</div>
-				<h3>
-                    <button
-                        class="add-btn"
-                        onclick={handleAddClick}
-                        aria-label={isAdded ? "Remove event" : "Add event"}
-                    >
-                        <svg
-                            width="12"
-                            height="12"
-                            viewBox="-5 -5 10 10"
-                            class="icon"
-                            class:rotated={isAdded}
+                <div class="text-wrapper">
+                    <h3>
+                        <button
+                            class="add-btn"
+                            onclick={handleAddClick}
+                            aria-label={isAdded ? "Remove event" : "Add event"}
                         >
-                            <line
-                                x1="0"
-                                y1="-3.75"
-                                x2="0"
-                                y2="3.75"
-                                stroke="white"
-                                stroke-width="2"
-                                stroke-linecap="butt"
-                            />
-                            <line
-                                x1="-3.75"
-                                y1="0"
-                                x2="3.75"
-                                y2="0"
-                                stroke="white"
-                                stroke-width="2"
-                                stroke-linecap="butt"
-                            />
-                        </svg>
-                    </button>
-                    {eventObject.event}
-                </h3>
-                {#if eventObject.eventSecondary}
-                    <p class="secondary">{eventObject.eventSecondary}</p>
-                {/if}
-                <div class="date-theme-wrapper">
-                    {#if eventObject.perspective == "both"}
-                        <!-- Played/paused by the global Sound toggle in NEWTimeline.Nav.svelte -->
-                        <audio
-                            bind:this={audioElement}
-                            bind:currentTime={currentTime}
-                            bind:paused={isPaused}
-                            ontimeupdate={handleTimeUpdate}
-                            onloadedmetadata={handleLoadedMetadata}
-                            onended={handleEnded}
-                            src={`${base}/assets/audio/convos/${eventObject.audio}`}
-                            preload="auto"
-                        ></audio>
-                    {:else}
-                        <p>
-                            <span class="essay-icon">{@html Quote}</span>
-                            By {eventObject.perspective}
-                        </p>
+                            <svg
+                                width="12"
+                                height="12"
+                                viewBox="-5 -5 10 10"
+                                class="icon"
+                                class:rotated={isAdded}
+                            >
+                                <line
+                                    x1="0"
+                                    y1="-3.75"
+                                    x2="0"
+                                    y2="3.75"
+                                    stroke="white"
+                                    stroke-width="2"
+                                    stroke-linecap="butt"
+                                />
+                                <line
+                                    x1="-3.75"
+                                    y1="0"
+                                    x2="3.75"
+                                    y2="0"
+                                    stroke="white"
+                                    stroke-width="2"
+                                    stroke-linecap="butt"
+                                />
+                            </svg>
+                        </button>
+                        {eventObject.event}
+                    </h3>
+                    {#if eventObject.eventSecondary}
+                        <p class="secondary">{eventObject.eventSecondary}</p>
                     {/if}
-                    <p>{blowoutTheme.longTheme}</p>
-                    <p class="date">{eventObject.date}</p>
-                </div>
-                {#if eventObject.perspective == "both"}
-                    <div class="audio-captions" bind:this={captionsEl}>
-                        {#each dialogue as graf, i}
-                            <p class="graf" class:highlighted={i === activeGrafIndex}>
-                                {#if graf.showSpeaker}<span class="speaker">{@html graf.speaker}:</span>{/if}
-                                {@html graf.words}
-                            </p>
-                        {/each}
+                    <div class="date-theme-wrapper">
+                        {#if eventObject.perspective == "both"}
+                            <!-- Played/paused by the global Sound toggle in NEWTimeline.Nav.svelte -->
+                            <audio
+                                bind:this={audioElement}
+                                bind:currentTime={currentTime}
+                                bind:paused={isPaused}
+                                src={`${base}/assets/audio/convos/${eventObject.audio}`}
+                                preload="auto"
+                            ></audio>
+                        {/if}
+                        <p>{blowoutTheme.longTheme}</p>
+                        <p class="date">{eventObject.date}</p>
                     </div>
-                {:else}
-                        {#each eventObject.text as graf, i}
-                            <p class="graf">{@html graf.value}</p>
-                        {/each}
-                {/if}
-                <div class="spacer"></div>
+                    {#if eventObject.perspective == "both"}
+                        <div class="audio-captions" bind:this={captionsEl}>
+                            {#each dialogue as graf, i}
+                                <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+                                <p
+                                    class="graf"
+                                    class:highlighted={i === activeGrafIndex}
+                                    class:seekable={canSeek}
+                                    data-speaker={graf.showSpeaker ? graf.speaker : undefined}
+                                    role={canSeek ? "button" : undefined}
+                                    tabindex={canSeek ? 0 : undefined}
+                                    onclick={() => seekToGraf(i)}
+                                    onkeydown={(e) => {
+                                        if (e.key === "Enter" || e.key === " ") {
+                                            e.preventDefault();
+                                            seekToGraf(i);
+                                        }
+                                    }}
+                                >
+                                    {@html graf.words}
+                                </p>
+                            {/each}
+                        </div>
+                    {:else}
+                        <div class="essay-text">
+                            {#each eventObject.text as graf, i}
+                                <p
+                                    class="graf"
+                                    data-speaker={i === 0 ? eventObject.perspective : undefined}
+                                >{@html graf.value}</p>
+                            {/each}
+                        </div>
+                    {/if}
+                    <div class="spacer"></div>
+                </div>
             </div>
         </div>
 
@@ -465,16 +484,18 @@
     }
 
     .blowout-content {
-        width: 100%;
-        padding: 4rem 4rem 2rem 2rem;
-        margin: 2rem;
-        max-width: 800px;
+        width: calc(100% - 10rem);
         /* Grow with content instead of stretching to the wrapper's 100svh,
            so sticky children stay stuck for the full scroll */
         align-self: flex-start;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
         color: var(--color-bg);
         font-family: var(--sans);
         isolation: isolate;
+        padding: 6rem 2rem 2rem 2rem;
     }
 
 	.date-theme-wrapper {
@@ -499,10 +520,9 @@
         margin: 0;
 	}
 
-    .essay-icon {
-        width: 14px;
-        aspect-ratio: 1;
-        margin: -3px 0.5rem 0 0;
+    .text-wrapper {
+        width: 100%;
+        max-width: 800px;
     }
 
     h3 {
@@ -562,8 +582,8 @@
 	.img-wrapper {
         position: relative;
         width: 100%;
-        max-width: 460px;
-        aspect-ratio: 1;
+        max-width: 1200px;
+        aspect-ratio: 20 / 9;
         overflow: hidden;
         isolation: isolate;
         box-shadow: 2px 2px 10px rgba(0, 0, 0, 0.2);
@@ -583,10 +603,13 @@
     }
 
     .blowout-image {
+        position: absolute;
+        inset: 0;
         width: 100%;
-        aspect-ratio: 1 / 1;
-        background-size: cover;
-        background-position: center;
+        height: 100%;
+        display: block;
+        object-fit: cover;
+        object-position: center;
 		filter: grayscale(1);
     }
 
@@ -603,9 +626,31 @@
         background-color: rgba(255, 255, 255, 0.25);
     }
 
-    .graf .speaker {
+    .graf.seekable {
+        cursor: pointer;
+    }
+
+    .graf.seekable:not(.highlighted):hover {
+        background-color: rgba(255, 255, 255, 0.12);
+    }
+
+    /* Speaker (dialogue) or author (essay) sits in a left gutter beside the text */
+    .audio-captions .graf,
+    .essay-text .graf {
+        position: relative;
+        padding-left: 7rem;
+    }
+
+    .audio-captions .graf[data-speaker]::before,
+    .essay-text .graf[data-speaker]::before {
+        content: attr(data-speaker);
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 6rem;
+        font-family: var(--marsha);
         font-weight: 700;
-        text-transform: capitalize;
+        text-transform: uppercase;
     }
 
     .spacer {
@@ -820,12 +865,26 @@
         }    }
 
     @media(max-width: 760px) {
+        /* Collapse the speaker gutter: name stacks above the paragraph */
+        .audio-captions .graf,
+        .essay-text .graf {
+            padding-left: 0;
+        }
+
+        .audio-captions .graf[data-speaker]::before,
+        .essay-text .graf[data-speaker]::before {
+            position: static;
+            display: block;
+            width: auto;
+        }
+
         .blowout-content-wrapper {
             justify-content: flex-start;
         }
 
         .blowout-content {
-            padding: 6rem 6rem 3rem 2.5rem;
+            width: calc(100% - 4rem);
+            padding: 6rem 2.5rem 3rem 2.5rem;
             margin: 0;
         }
 
