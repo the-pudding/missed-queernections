@@ -2,6 +2,7 @@
     import { getContext, onMount } from "svelte";
     import { replaceState } from "$app/navigation"; // 1. Import replaceState from SvelteKit
     import Timeline from "$components/NEWTimeline.svelte";
+    import Footer from "$components/Footer.svelte";
     import {
         userId,
         addedEvents,
@@ -67,22 +68,10 @@
 </script>
 
 <svelte:boundary onerror={(e) => console.error(e)}>
-    <!-- <Header /> -->
-    <!-- <Intro onstart={handleStartExperience} /> -->
-    
-    <!-- <div class="network-container" bind:clientHeight={introHeight}>
-        <Network 
-            scrollIndex={currentStep.value} 
-            pastNetwork={pastNetwork.value} 
-            introComplete={introComplete.value} 
-        />
-    </div> -->
-
     <div id="timeline-section">
         <Timeline />
     </div>
-
-    <!-- <Footer /> -->
+    <Footer />
 </svelte:boundary>
 
 <style>

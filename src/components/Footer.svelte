@@ -161,10 +161,12 @@
 
 <style>
   footer {
-    margin-top: 100px;
+    margin-top: 60px;
     align-self: stretch;              
     width: 100%;
-    color: var(--color-bg);
+    color: var(--color-fg);
+    border-top: 1px solid var(--color-fg);
+    padding: 1rem;
   }
 
   .c {
@@ -185,7 +187,7 @@
     font-size: var(--20px, 20px);
     text-align: center;
     max-width: 900px;
-    color: var(--color-bg);
+    color: var(--color-fg);
   }
 
   .images {
@@ -259,14 +261,13 @@
   }
 
   p {
-    color: var(--color-bg);
+    color: var(--color-fg);
   }
 
   a {
     font-weight: 700;
     color: var(--color-fg);
-    text-decoration: 2px underline var(--color-bg);
-    color: var(--color-bg);
+    text-decoration: 2px underline var(--color-fg);
   }
 
   a:hover {

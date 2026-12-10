@@ -36,7 +36,11 @@
 	const [domainStart, domainEnd] = yScale.domain();
 	const yearOptions = d3.timeYear
 		.range(domainStart, d3.timeYear.offset(domainEnd, 1))
-		.map((d) => d.getFullYear().toString());
+		.map((d) => d.getFullYear().toString())
+		.filter((y) => +y >= 1987 && +y <= 2026);
+
+	const minYear = yearOptions[0];
+	const maxYear = yearOptions[yearOptions.length - 1];
 
 	let year = $state(yearOptions[0] ?? "1989");
 
@@ -70,7 +74,12 @@
     }
 
 	$effect(() => {
-		if (currentYear && !isAutoScrolling) year = currentYear;
+		if (currentYear && !isAutoScrolling) {
+			// Clamp so padding years (e.g. 2027) don't leave the select blank
+			if (+currentYear > +maxYear) year = maxYear;
+			else if (+currentYear < +minYear) year = minYear;
+			else year = currentYear;
+		}
 	});
 </script>
 
@@ -104,9 +113,7 @@
 					onchange={yearChange}
 				>
 					{#each yearOptions as option}
-						{#if option >= "1987" && option <= "2026"}
-							<option value={option}>{option}</option>
-						{/if}
+						<option value={option}>{option}</option>
 					{/each}
 				</select>
 			</div>

@@ -1,4 +1,6 @@
-import { writable } from 'svelte/store';
+import { writable, derived } from 'svelte/store';
+import janData from "$data/jan.csv";
+import ashleeData from "$data/ashlee.csv";
 
 export const currentStep = $state({ value: 0 });
 export const totalSteps = $state({ value: 0 });
@@ -52,6 +54,31 @@ export const famous = writable("");
 // Array of { user_id, events } — the 99 most recent visitors from the database.
 // Populated once by UserNetwork on mount.
 export const visitors = writable([]);
+
+// Normalise curly/smart quotes so CSV event names match the database.
+const normQuotes = (s) =>
+    String(s)
+        .replace(/[‘’ʼ]/g, "'")
+        .replace(/[“”]/g, '"');
+
+const janEventSet = janData
+    .filter((r) => Number(r.total) > 0)
+    .map((r) => normQuotes(r.event));
+const ashleeEventSet = ashleeData
+    .filter((r) => Number(r.total) > 0)
+    .map((r) => normQuotes(r.event));
+
+// Number of people (recent visitors, Jan, Ashleé) who share at least one of
+// the user's added events, i.e. the number of link lines in the network.
+export const queernections = derived([addedEvents, visitors], ([$addedEvents, $visitors]) => {
+    const mine = new Set($addedEvents.map(normQuotes));
+    const shares = (events) => (events ?? []).some((e) => mine.has(normQuotes(e)));
+    return (
+        $visitors.filter((v) => shares(v.events)).length +
+        (shares(janEventSet) ? 1 : 0) +
+        (shares(ashleeEventSet) ? 1 : 0)
+    );
+});
 
 export const isAudioMuted = $state({ value: false });
 export const audioUnlocked = $state({ value: false });

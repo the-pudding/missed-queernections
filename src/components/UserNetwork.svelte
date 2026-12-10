@@ -187,8 +187,9 @@
 		nodes[0].fy = cy;
 
 		const clearRadius = r * 0.22;
-		const innerR = r * 1;
-		const outerR = r * 2;
+		const innerR = r * 0.7;
+		// Unconnected nodes float just inside the visible edge (margin covers drift + node radius)
+		const outerR = Math.min(width, height) / 2 - 25;
 		const localMaxCount = Math.max(1, ...counts, janCount, ashleeCount);
 
 		const getCount = (id) => {
@@ -528,7 +529,7 @@
 
 			<!-- User node -->
 			<circle
-				r="14"
+				r="20"
 				role="button"
 				tabindex="0"
 				aria-label="You"
@@ -542,6 +543,11 @@
 					hoveredIsUser = false;
 				}}
 			/>
+			<text
+				class="node-label you-label"
+				use:springyAttr={{ x: nodeSprings.get(0).x, y: nodeSprings.get(0).y }}
+				>You</text
+			>
 		</svg>
 
 		<!-- Tooltips -->
@@ -579,6 +585,7 @@
 	.user-network {
 		width: 100%;
 		height: 100%;
+		aspect-ratio: 1 / 1;
 		position: relative;
 		overflow: hidden;
 	}
@@ -664,10 +671,15 @@
 		stroke-opacity: 0.4;
 	}
 
+	.you-label {
+		dominant-baseline: central;
+	}
+
 	/* Tooltip */
 	.tooltip {
 		position: absolute;
 		background: var(--color-fg);
+		color: var(--color-bg);
 		border: 1.5px solid var(--color-fg);
 		border-radius: 4px;
 		padding: 0.5rem 0.65rem;

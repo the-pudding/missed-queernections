@@ -6,6 +6,7 @@
     import { isAudioMuted, audioUnlocked, colors } from "$runes/misc.svelte.js";
     import VolumeOff from "$svg/icons/volume-off.svg";
     import Volume2 from "$svg/icons/volume-2.svg";
+    import tilt from "$actions/tilt.js";
 
     const seamlessColors = [...colors, colors[0]];
     const animatedGradient = $derived(`linear-gradient(45deg, ${seamlessColors.join(", ")})`);
@@ -136,6 +137,7 @@
                     <div 
                         class="img-wrapper" 
                         style="--animated-gradient: {animatedGradient}; --anim-delay: {animationDelay};"
+                        use:tilt
                     >
                         <img 
                             src={`assets/imgs/intro/${step.img}.jpg`} 
@@ -211,7 +213,8 @@
         aspect-ratio: 1;
         overflow: hidden;
         isolation: isolate;
-        box-shadow: 2px 2px 10px rgba(0, 0, 0, 0.2);
+        margin-bottom: 2rem;
+        /* transform, shadow and glare come from use:tilt (styles/tilt.css) */
     }
 
     .img-wrapper img {
@@ -235,16 +238,134 @@
     }
 
     :global(.interaction-span) {
-        color: var(--color-gray-300);
+        color: var(--color-gray-400);
         font-style: italic;
-        font-size: var(--14px);
+        font-size: var(--16px);
         display: block;
         margin: 1rem 0;
     }
 
+    :global(.instruct-scroll, .instruct-circle, .instruct-plus, .instruct-headphone, .instruct-quote, .instruct-dropdown) {
+        font-weight: 700;
+    }
+
+    /* Icon badge before each instruction keyword: ::before is a gray circle
+       in the text color, ::after is the icon (a mask) in var(--color-bg). */
+    :global(.instruct-scroll),
+    :global(.instruct-circle),
+    :global(.instruct-plus),
+    :global(.instruct-headphone),
+    :global(.instruct-quote),
+    :global(.instruct-dropdown),
+    :global(.instruct-warning) {
+        position: relative;
+        display: inline-block;
+        padding-left: 1.5em;
+        margin-left: 0.3em;
+        white-space: nowrap;
+    }
+
+    :global(.instruct-scroll::before),
+    :global(.instruct-circle::before),
+    :global(.instruct-plus::before),
+    :global(.instruct-headphone::before),
+    :global(.instruct-quote::before),
+    :global(.instruct-dropdown::before),
+    :global(.instruct-warning::before) {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 50%;
+        width: 1.25em;
+        height: 1.25em;
+        border-radius: 999px;
+        background-color: var(--color-fg);
+        transform: translateY(-50%);
+    }
+
+    :global(.instruct-scroll::after),
+    :global(.instruct-circle::after),
+    :global(.instruct-plus::after),
+    :global(.instruct-headphone::after),
+    :global(.instruct-quote::after),
+    :global(.instruct-dropdown::after),
+    :global(.instruct-warning::after) {
+        content: "";
+        position: absolute;
+        left: 0.635em;
+        top: 50%;
+        width: 0.6em;
+        height: 0.6em;
+        background-color: var(--color-bg);
+        transform: translate(-50%, -50%);
+        mask-repeat: no-repeat;
+        mask-position: center;
+        mask-size: contain;
+        -webkit-mask-repeat: no-repeat;
+        -webkit-mask-position: center;
+        -webkit-mask-size: contain;
+    }
+
+    /* Circles: no badge, just 7 dots in the nav key colors */
+    :global(.instruct-circle) {
+        padding-left: 4.05em;
+    }
+
+    :global(.instruct-circle::before) {
+        display: none;
+    }
+
+    :global(.instruct-circle::after) {
+        left: 1.95em;
+        width: 3.9em;
+        height: 0.56em;
+        background-color: transparent;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 70 10'%3E%3Ccircle cx='5' cy='5' r='4' fill='%23FF94CD'/%3E%3Ccircle cx='15' cy='5' r='4' fill='%23FF7676'/%3E%3Ccircle cx='25' cy='5' r='4' fill='%23FFAE58'/%3E%3Ccircle cx='35' cy='5' r='4' fill='%23FFD426'/%3E%3Ccircle cx='45' cy='5' r='4' fill='%23B18CFF'/%3E%3Ccircle cx='55' cy='5' r='4' fill='%235CE1E1'/%3E%3Ccircle cx='65' cy='5' r='4' fill='%237CD67C'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-size: contain;
+        mask-image: none;
+        -webkit-mask-image: none;
+    }
+
+    :global(.instruct-scroll::after) {
+        mask-image: url("../svg/icons/circle-arrow-down.svg");
+        -webkit-mask-image: url("../svg/icons/circle-arrow-down.svg");
+    }
+
+
+    :global(.instruct-plus::after) {
+        mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-5 -5 10 10'%3E%3Cpath d='M0-4V4M-4 0H4' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+        -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-5 -5 10 10'%3E%3Cpath d='M0-4V4M-4 0H4' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+    }
+
+    :global(.instruct-headphone::after) {
+        mask-image: url("../svg/icons/headphones.svg");
+        -webkit-mask-image: url("../svg/icons/headphones.svg");
+    }
+
+    :global(.instruct-quote::after) {
+        mask-image: url("../svg/icons/quote.svg");
+        -webkit-mask-image: url("../svg/icons/quote.svg");
+    }
+
+    :global(.instruct-dropdown::after) {
+        mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 3h7L5 7.5z' fill='black' stroke='black' stroke-width='1' stroke-linejoin='round'/%3E%3C/svg%3E");
+        -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 3h7L5 7.5z' fill='black' stroke='black' stroke-width='1' stroke-linejoin='round'/%3E%3C/svg%3E");
+    }
+
+    /* Warning: badge with an exclamation mark, text stays regular weight */
+    :global(.instruct-warning) {
+        font-weight: 400;
+    }
+
+    :global(.instruct-warning::after) {
+        mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect x='4' y='0.5' width='2' height='6' rx='1' fill='black'/%3E%3Ccircle cx='5' cy='8.6' r='1.1' fill='black'/%3E%3C/svg%3E");
+        -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect x='4' y='0.5' width='2' height='6' rx='1' fill='black'/%3E%3Ccircle cx='5' cy='8.6' r='1.1' fill='black'/%3E%3C/svg%3E");
+    }
+
     p {
         font-family: var(--sans);
-        font-size: var(--22px);
+        font-size: var(--20px);
         margin: 0;
     }
 

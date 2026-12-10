@@ -3,7 +3,8 @@
     import { getContext, untrack } from "svelte";
 	import { addedEvents, userId, longThemes, isAudioMuted, colors, famous } from "$runes/misc.svelte.js";
     import * as db from "$utils/database.js";
-    
+    import tilt from "$actions/tilt.js";
+
     const copy = getContext("copy");
 
     let {
@@ -187,28 +188,6 @@
         db.insert({ user_id: $userId, events: $addedEvents, famous: $famous });
     }
 
-    // Hovering the video lifts it off the page and tilts it toward the mouse
-    const MAX_TILT = 2; // degrees
-    let tilt = $state({ x: 0, y: 0, glareX: 50, glareY: 50, lifted: false });
-
-    function handleTiltMove(e) {
-        if (e.pointerType !== "mouse") return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const px = (e.clientX - rect.left) / rect.width; // 0 → 1
-        const py = (e.clientY - rect.top) / rect.height; // 0 → 1
-        tilt = {
-            x: (0.5 - py) * 2 * MAX_TILT,
-            y: (px - 0.5) * 2 * MAX_TILT,
-            glareX: px * 100,
-            glareY: py * 100,
-            lifted: true
-        };
-    }
-
-    function handleTiltLeave() {
-        tilt = { x: 0, y: 0, glareX: 50, glareY: 50, lifted: false };
-    }
-
     let miniPicksHeight = $state(0);
 
     // Calculate label visibility anchored at currentIndex
@@ -302,19 +281,10 @@
 
         <div class="blowout-content-wrapper" bind:this={wrapperEl}>
             <div class="blowout-content">
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<div
 					class="img-wrapper"
-					class:lifted={tilt.lifted}
 					style:--animated-gradient={animatedGradient}
-					style:--tilt-x="{tilt.x}deg"
-					style:--tilt-y="{tilt.y}deg"
-					style:--shadow-x="{-tilt.y * 2}px"
-					style:--shadow-y="{tilt.x * 2 + 24}px"
-					style:--glare-x="{tilt.glareX}%"
-					style:--glare-y="{tilt.glareY}%"
-					onpointermove={handleTiltMove}
-					onpointerleave={handleTiltLeave}
+					use:tilt={{ enabled: activeBlowoutId !== null }}
 				>
                 	{#if videoUrl}
                 		<video class="blowout-image" src={videoUrl} autoplay muted loop playsinline></video>
@@ -618,58 +588,11 @@
         position: relative;
         width: 100%;
         max-width: 1000px;
-        aspect-ratio: 20 / 9;
+        aspect-ratio: 2 / 1;
         overflow: hidden;
         isolation: isolate;
-        box-shadow: 2px 2px 10px rgba(0, 0, 0, 0.2);
         margin-bottom: 3rem;
-        transform: perspective(1000px) rotateX(var(--tilt-x, 0deg))
-            rotateY(var(--tilt-y, 0deg)) scale(1);
-        /* Slow, springy settle back onto the page when the mouse leaves */
-        transition:
-            transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1),
-            box-shadow 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
-        will-change: transform;
-    }
-
-    .img-wrapper.lifted {
-        transform: perspective(1000px) rotateX(var(--tilt-x, 0deg))
-            rotateY(var(--tilt-y, 0deg)) scale(1.03);
-        /* Quick follow while the mouse moves, so the tilt tracks it closely */
-        transition:
-            transform 0.15s ease-out,
-            box-shadow 0.3s ease-out;
-        /* Shadow falls away from the raised edge */
-        box-shadow:
-            var(--shadow-x) var(--shadow-y) 50px -12px rgba(0, 0, 0, 0.45),
-            0 8px 16px rgba(0, 0, 0, 0.15);
-    }
-
-    /* Soft light glare that follows the mouse */
-    .img-wrapper::before {
-        content: "";
-        position: absolute;
-        inset: 0;
-        z-index: 2;
-        background: radial-gradient(
-            circle at var(--glare-x, 50%) var(--glare-y, 50%),
-            rgba(255, 255, 255, 0.22),
-            transparent 55%
-        );
-        opacity: 0;
-        transition: opacity 0.4s ease;
-        pointer-events: none;
-    }
-
-    .img-wrapper.lifted::before {
-        opacity: 1;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .img-wrapper,
-        .img-wrapper.lifted {
-            transform: none;
-        }
+        /* transform, shadow and glare come from use:tilt (styles/tilt.css) */
     }
 
 	.img-wrapper::after {

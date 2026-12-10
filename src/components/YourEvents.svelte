@@ -2,6 +2,7 @@
     import * as db from "$utils/database.js";
     import {
         addedEvents,
+        queernections,
         activeSection,
         visitors, 
         colors,
@@ -14,24 +15,22 @@
     import Footer from "$components/Footer.svelte";
     import combinedData from "$data/combined.csv";
 
-    let { index = -1, atEnd = false } = $props();
+    let { index = -1, atEnd = false, blowoutOpen = false } = $props();
     const seamlessColors = [...colors, colors[0]];
     const animatedGradient = $derived(`linear-gradient(90deg, ${seamlessColors.join(", ")})`);
 
+    // Only opened/closed by the user clicking the toggle
     let listVisible = $state(false);
-    let hasAutoOpenedAtEnd = $state(false);
-    let hasInstructionAutoOpened = $state(false);
-
-    // Snapshot on load to identify returning users who already had saved events
-    const isReturningUser = $addedEvents.length > 0;
+    // Stop the wiggle hint once the user has opened the panel
+    let hasClickedToggle = $state(false);
 
     function toggleShow() {
         listVisible = !listVisible;
+        hasClickedToggle = true;
     }
 
     function clearAll() {
         $addedEvents = [];
-        listVisible = false;
         db.insert({ user_id: $userId, events: $addedEvents, famous: $famous });
     }
 
@@ -52,20 +51,13 @@
         }
     }
 
-    $effect(() => {
-        if (atEnd) {
-            if (!hasAutoOpenedAtEnd) {
-                listVisible = true;
-                hasAutoOpenedAtEnd = true;
-            }
-        } else {
-            // Reset the flag when scrolling away from the end so it can fire again next time!
-            hasAutoOpenedAtEnd = false;
-        }
-    });
-
     const connectionCount = $derived(
         $visitors.filter((v) => (v.events ?? []).some((e) => $addedEvents.includes(e))).length
+    );
+
+    // Lookup of event name -> eventSecondary (addedEvents only stores names)
+    const secondaryByEvent = new Map(
+        combinedData.map((d) => [String(d.event ?? "").trim(), d.eventSecondary])
     );
 
     const remainingEvents = $derived.by(() => {
@@ -77,18 +69,6 @@
             const eventKey = String(item.event ?? "").trim();
             return !$addedEvents.includes(eventKey);
         });
-    });
-
-    // Auto pop-out ONLY when a new user adds their first event EVER and index >= 8
-    $effect(() => {
-        const isNewUser = !isReturningUser;
-        const hasEvents = $addedEvents.length > 0;
-        const isAtOrPastStep8 = index >= 8;
-
-        if (isNewUser && hasEvents && isAtOrPastStep8 && !hasInstructionAutoOpened) {
-            listVisible = true;
-            hasInstructionAutoOpened = true;
-        }
     });
 
     // Lock body scroll when panel is visible
@@ -104,8 +84,8 @@
 
 <div
     class="events-wrapper"
-    class:wiggle={index == 8}
-    style="transform: translateY({(index < 8 && !atEnd)
+    class:wiggle={index == 8 && !hasClickedToggle}
+    style="transform: translateY({(index < 8 && !atEnd && !blowoutOpen)
         ? '200%'
         : listVisible
             ? 0
@@ -133,21 +113,14 @@
     <!-- Scrollable content viewport -->
     <div class="scroll-container">
         <div class="top-info">
-            {#if atEnd}
-                <div class="closing-text">
-                    {#each copy.closing as graf}
-                        <p>{@html graf.value}</p>
-                    {/each}
-                </div>
-            {/if}
             <p class="connection-count">
                 {#if $addedEvents.length === 0}
                     Add events to see your “queernections” with the last 99 people to visit this site.
                 {:else}
-                    You've made  
-                    {$addedEvents.length}
-                    {$addedEvents.length === 1 ? `“queernection”` : `“queernections”`}
-                    with the last 99 people to visit this site.
+                    You've added {$addedEvents.length} events and made "queernections" with 
+                    {$queernections}
+                    {$queernections === 1 ? `other person` : `other people`}
+                    that visited this site.
                 {/if}
             </p>
         </div>
@@ -162,12 +135,13 @@
                     <p class="events-label">Your events ({$addedEvents.length})</p>
                     <ul class="event-list">
                         {#each $addedEvents as event}
+                            {@const eventSecondary = secondaryByEvent.get(event)}
                             <li>
                                 <button
                                     class="remove-btn"
                                     onclick={() => removeEvent(event)}
                                     aria-label="Remove {event}">
-                                        <p>{event}</p>
+                                        <p>{event}{#if eventSecondary}, {eventSecondary}{/if}</p>
                                         <div class="strikethrough"></div>
                                         <svg
                                             width="12"
@@ -210,8 +184,8 @@
                             <button
                                 class="add-btn"
                                 onclick={() => addEvent(event)}
-                                aria-label="Add {event}">
-                                    <p>{event.event}</p>
+                                aria-label="Add {event.event}">
+                                    <p>{event.event}{#if event.eventSecondary}, {event.eventSecondary}{/if}</p>
                                     <svg
                                         width="12"
                                         height="12"
@@ -243,16 +217,6 @@
                 </ul>
             </div>
         </div>
-
-        {#if atEnd}
-            <div class="notes">
-                <h5 class="events-label">Notes</h5>
-                {#each copy.notes as graf}
-                    <p>{@html graf.value}</p>
-                {/each}
-            </div>
-            <Footer />
-        {/if}
     </div>
 </div>
 
@@ -402,7 +366,6 @@
         gap: 2rem;
         display: flex;
         flex-direction: column;
-        margin-top: 4rem;
     }
 
     .closing-text {
@@ -442,10 +405,9 @@
 
     /* Network */
     .network-wrapper {
-        height: 42vh;
-        min-height: 320px;
         width: 100%;
-        max-width: 800px;
+        max-width: 600px;
+        aspect-ratio: 1 / 1;
         flex-shrink: 0;
     }
 
@@ -517,6 +479,20 @@
         justify-content: space-between;
         align-items: center;
         position: relative;
+    }
+
+    .remove-btn p, .add-btn p {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        text-align: left;
+        padding-right: 0.5rem;
+    }
+
+    .remove-btn .icon, .add-btn .icon {
+        flex-shrink: 0;
     }
 
     .add-btn:hover p {

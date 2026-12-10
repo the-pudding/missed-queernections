@@ -21,12 +21,16 @@
     import Nav from "$components/NEWTimeline.Nav.svelte";
     import Instructions from "$components/NEWTimeline.Instructions.svelte";
     import Scrolly from "$components/helpers/Scrolly.svelte";
+    import Outro from "$components/Outro.svelte";
 
     // ─── SECTION STATE ───────────────────────────────────────────────────────
 
 
     // ─── SVG + SCROLL STATE ───────────────────────────────────────────────────
     let svgHeight = $state(60000); // Tall canvas
+    // Outro sits below the last date; paths extend (and fade) through it
+    let outroHeight = $state(0);
+    const totalHeight = $derived(svgHeight + outroHeight);
     let svgWidth = $state(0);
     let scrollY = $state(0);
     let windowHeight = $state(0);
@@ -567,11 +571,44 @@
     // ─── INSTRUCTIONS STATE ───────────────────────────────────────────────────
     let currentInstructionIndex = $state(undefined);
 
+    // Curtain only closes again when the reader is back on the first step;
+    // leaving the scrolly (undefined index, e.g. into the Outro) keeps it open
+    let curtainRevealed = $state(false);
+    $effect(() => {
+        if (currentInstructionIndex >= 1) curtainRevealed = true;
+        else if (currentInstructionIndex === 0) curtainRevealed = false;
+    });
+
     const instructionsCutoff = new Date("1992-06-01");
     const instructionsPastCutoff = $derived.by(() => {
         const midpointY = timelineScroll + windowHeight / 2;
         const date = yScale.invert(midpointY);
         return !!date && date >= instructionsCutoff;
+    });
+
+    // If the page loads already past the sound on/off step (e.g. a refresh
+    // mid-story restores the scroll position), skip the choice: default to
+    // muted and unlock so the scroll lock is removed.
+    function skipAudioChoice() {
+        if (audioUnlocked.value) return;
+        isAudioMuted.value = true;
+        audioUnlocked.value = true;
+    }
+
+    $effect(() => {
+        if (audioUnlocked.value) return;
+        if (currentInstructionIndex >= 1 || instructionsPastCutoff) skipAudioChoice();
+    });
+
+    // Covers loads further down the page (e.g. the Outro), where the
+    // instruction index is undefined.
+    $effect(() => {
+        const check = () => {
+            if (window.scrollY > window.innerHeight) skipAudioChoice();
+        };
+        check();
+        window.addEventListener("load", check, { once: true });
+        return () => window.removeEventListener("load", check);
     });
 
     // ─── CURRENT YEAR ─────────────────────────────────────────────────────────
@@ -633,7 +670,13 @@
                         isCenterMatch: day.isCenterMatch
                     }));
 
-                    return { ...theme, themeColor, pathD, circles };
+                    // Straight continuation from the path's last point down through the Outro
+                    const last = theme.pathPoints[theme.pathPoints.length - 1];
+                    const extensionD = last
+                        ? `M${getX(last)},${yScale(last.parsedDate)}V${totalHeight}`
+                        : null;
+
+                    return { ...theme, themeColor, pathD, extensionD, circles };
                 })
             };
         });
@@ -659,7 +702,7 @@
     currentIndex={currentPickIndex}
 />
 
-<YourEvents index={currentInstructionIndex} atEnd={isAtEnd} />
+<YourEvents index={currentInstructionIndex} atEnd={isAtEnd} blowoutOpen={activeBlowoutId !== null} />
 
 <section
     id="timeline"
@@ -677,14 +720,14 @@
             {blowoutData}
         />
     </div>
-    <figure style="height: {svgHeight}px;" bind:clientWidth={svgWidth}>
+    <figure style="height: {totalHeight}px;" bind:clientWidth={svgWidth}>
         <!-- HTML tooltip layer: sits above SVG -->
         <div class="html-overlay" style="height: {svgHeight}px;">
             <div class="curtain-container">
                 {#each themes as _, i}
                     <div
                         class="curtain-strip"
-                        class:reveal={currentInstructionIndex >= 1}
+                        class:reveal={curtainRevealed}
                         style="
                             width: calc(100% - {i * 20}px);
                             transition-delay: {i * 200}ms;
@@ -739,11 +782,27 @@
         </div>
 
         {#if svgWidth > 0}
-            <svg width="100%" height={svgHeight} bind:this={svgEl}>
+            <svg width="100%" height={totalHeight} bind:this={svgEl}>
+                <defs>
+                    <!-- Per-theme stroke gradients that fade the path extensions over the Outro -->
+                    {#each colors as color, i}
+                        <linearGradient
+                            id="outro-fade-{i}"
+                            gradientUnits="userSpaceOnUse"
+                            x1="0"
+                            x2="0"
+                            y1={svgHeight}
+                            y2={totalHeight}
+                        >
+                            <stop offset="0%" stop-color={color} stop-opacity="1" />
+                            <stop offset="100%" stop-color={color} stop-opacity="0" />
+                        </linearGradient>
+                    {/each}
+                </defs>
                 <g class="year-axis">
                     {#each yearTicks as year}
                         {@const y = yScale(year)}
-                        {#if year.getFullYear() >= 1987 && year.getFullYear() !== 2027}
+                        {#if year.getFullYear() >= 1987 && year.getFullYear() <= 2026}
                             <text x={svgWidth / 2} y={y + 100}>{year.getFullYear()}</text>
                         {/if}
                     {/each}
@@ -762,6 +821,15 @@
                                         isDimmed={hoveredEventName !== null &&
                                             !activeHoverThemes.includes(theme.themeName)}
                                     />
+                                    {#if theme.extensionD && outroHeight > 0}
+                                        <Path
+                                            d={theme.extensionD}
+                                            stroke="url(#outro-fade-{themeIndex})"
+                                            {pathStrokeWidth}
+                                            isDimmed={hoveredEventName !== null &&
+                                                !activeHoverThemes.includes(theme.themeName)}
+                                        />
+                                    {/if}
                                 </g>
                             {/if}
                         {/each}
@@ -798,6 +866,9 @@
                 {/each}
             </svg>
         {/if}
+        <div class="outro-wrapper" style="top: {svgHeight}px;" bind:clientHeight={outroHeight}>
+            <Outro />
+        </div>
     </figure>
 </section>
 
@@ -821,7 +892,7 @@
         pointer-events: none;
     }
     figure {
-        width: calc(100% - 4.75rem);
+        width: calc(100% - 4.25rem);
         margin: 0 auto 0 auto;
         position: relative;
     }
@@ -853,6 +924,13 @@
 
     .side-ashleé.dimmed, .side-jan.dimmed {
         opacity: 0.3;
+    }
+
+    .outro-wrapper {
+        position: absolute;
+        left: 0;
+        width: 100%;
+        z-index: 20;
     }
 
     /* ── HTML tooltip overlay ────────────────────────────────────────────── */
