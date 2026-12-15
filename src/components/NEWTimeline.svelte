@@ -586,6 +586,22 @@
         return !!date && date >= instructionsCutoff;
     });
 
+    // Each step hides once the timeline passes its end date: an explicit
+    // `endDate` in copy, else the cutoff for the intro steps, else one year
+    // after the step's own date (for later steps like the 2002 one).
+    const instructionsIndex = $derived.by(() => {
+        const step = copy.timelineInstructions[currentInstructionIndex];
+        if (!step) return currentInstructionIndex;
+        const start = new Date(step.date);
+        const end = step.endDate
+            ? new Date(step.endDate)
+            : start < instructionsCutoff
+              ? instructionsCutoff
+              : d3.timeYear.offset(start, 1);
+        const date = yScale.invert(timelineScroll + windowHeight / 2);
+        return date >= end ? -1 : currentInstructionIndex;
+    });
+
     // If the page loads already past the sound on/off step (e.g. a refresh
     // mid-story restores the scroll position), skip the choice: default to
     // muted and unlock so the scroll lock is removed.
@@ -749,7 +765,7 @@
                 {/each}
             </Scrolly>
             <Instructions
-                index={instructionsPastCutoff ? -1 : currentInstructionIndex}
+                index={instructionsIndex}
             />
             {#each renderedData as sideData}
                 {#each sideData.themesData as theme}

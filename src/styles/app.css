@@ -95,6 +95,7 @@ span.beHerOrBeWithHer {
 	font-family: var(--marsha);
 	text-transform: uppercase;
 	box-decoration-break: clone;
+	text-shadow: none;
 }
 
 span.girlPower {
@@ -105,6 +106,7 @@ span.girlPower {
 	font-family: var(--marsha);
 	text-transform: uppercase;
 	box-decoration-break: clone;
+	text-shadow: none;
 }
 
 span.gayRecognizeGay {
@@ -115,4 +117,5 @@ span.gayRecognizeGay {
 	font-family: var(--marsha);
 	text-transform: uppercase;
 	box-decoration-break: clone;
+	text-shadow: none;
 }

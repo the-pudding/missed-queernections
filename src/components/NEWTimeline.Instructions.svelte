@@ -111,7 +111,7 @@
 
 {#each copy.timelineInstructions as step, i}
     {#if i === index}
-        <div class="step" transition:fly={{ y: 10, duration: 200 }}>
+        <div id="step-{i}" class="step" transition:fly={{ y: 10, duration: 200 }}>
             {#if index == 0}
                 <div class="wordmark">
                     <a href="https://pudding.cool" aria-label="The Pudding" target="_self">
@@ -194,22 +194,49 @@
         left: 50%;
         transform: translate(-50%, -50%);
         padding: 1rem;
-        max-width: 500px;
+        max-width: 400px;
         z-index: 1000;
         display: flex;
         flex-direction: column;
         align-items: center;
         gap: 1rem;
         pointer-events: auto;
-        padding: 0;
+        padding: 1.5rem;
+        background-color: rgba(38, 38, 38, 0.9);
+        -webkit-backdrop-filter: blur(2px);
+        backdrop-filter: blur(2px);
+        border-radius: 0.25rem;
+        border: 2px solid var(--color-gray-800);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+    }
+
+    #step-0 {
+        border: 0;
+        width: 100%;
+        max-width: 600px;
+        box-shadow: none;
+        backdrop-filter: none;
+        background-color: transparent;
+    }
+
+    #step-1, #step-2, #step-3, #step-4, #step-5, #step-6 {
+        border: 0;
+        box-shadow: none;
+        backdrop-filter: none;
+        background-color: transparent;
+    }
+
+    :global(.step .speaker) {
+        font-family: var(--marsha);
+        font-size: var(--20px);
+        font-weight: 700;
+        text-transform: uppercase;
     }
 
     .img-wrapper {
         position: relative;
         width: 100%;
         height: 100%;
-        max-width: 300px;
-        max-height: 300px;
         aspect-ratio: 1;
         overflow: hidden;
         isolation: isolate;
@@ -259,10 +286,9 @@
     :global(.instruct-dropdown),
     :global(.instruct-warning) {
         position: relative;
-        display: inline-block;
+        display: inline;
         padding-left: 1.5em;
         margin-left: 0.3em;
-        white-space: nowrap;
     }
 
     :global(.instruct-scroll::before),
@@ -275,7 +301,7 @@
         content: "";
         position: absolute;
         left: 0;
-        top: 50%;
+        top: 0.75em;
         width: 1.25em;
         height: 1.25em;
         border-radius: 999px;
@@ -293,7 +319,7 @@
         content: "";
         position: absolute;
         left: 0.635em;
-        top: 50%;
+        top: 0.75em;
         width: 0.6em;
         height: 0.6em;
         background-color: var(--color-bg);
