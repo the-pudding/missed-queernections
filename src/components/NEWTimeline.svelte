@@ -5,6 +5,7 @@
     import combinedData from "$data/combined.csv";
     import copy from "$data/copy.json";
     import {
+        activeCategory,
         themes,
         colors,
         activeSection,
@@ -20,7 +21,6 @@
     import inView from "$actions/inView.js";
     import Nav from "$components/NEWTimeline.Nav.svelte";
     import Instructions from "$components/NEWTimeline.Instructions.svelte";
-    import Scrolly from "$components/helpers/Scrolly.svelte";
     import Outro from "$components/Outro.svelte";
 
     // ─── SECTION STATE ───────────────────────────────────────────────────────
@@ -62,7 +62,10 @@
     let blowoutColor = $state(null);
     let blowoutOriginX = $state("50%");
     let blowoutOriginY = $state("50%");
-    let currentPickIndex = $state(-1);
+    // Index of the open blowout within pickEvents (the filter-aware pick list)
+    const currentPickIndex = $derived(
+        blowoutData ? pickEvents.findIndex((p) => p.event === blowoutData.event) : -1
+    );
 
     let svgEl = $state(null);
     let timelineSectionElement = $state(null);
@@ -108,7 +111,6 @@
         activeBlowoutId = circle.event + circle.cy;
         blowoutData = { ...circle, color: themeColor };
         blowoutColor = themeColor;
-        currentPickIndex = allPickEvents.findIndex((p) => p.event === circle.event);
 
         if (circle.activationKey != null && !activeSegmentKeys.has(circle.activationKey)) {
             const next = new Set(activeSegmentKeys);
@@ -134,20 +136,18 @@
     function closeBlowout() {
         activeBlowoutId = null;
         blowoutData = null;
-        currentPickIndex = -1;
         document.body.style.overflow = "auto";
     }
 
     function navigateToIndex(index) {
         if (
             index < 0 ||
-            index >= allPickEvents.length ||
+            index >= pickEvents.length ||
             index === currentPickIndex
         )
             return;
 
-        currentPickIndex = index;
-        const pick = allPickEvents[index];
+        const pick = pickEvents[index];
         blowoutData = { ...pick };
         blowoutColor = pick.color;
         activeBlowoutId = pick.event + pick.cy;
@@ -194,6 +194,23 @@
         });
         return Array.from(associatedThemes);
     });
+
+    // ─── CATEGORY FILTER (nav key) ────────────────────────────────────────────
+    function isFilteredOut(themeName) {
+        return activeCategory.value !== null && themeName !== activeCategory.value;
+    }
+
+    // The key only shows from step 7 on; scrolling back above it clears the filter
+    $effect(() => {
+        if (currentInstructionIndex < 7 && activeCategory.value !== null) {
+            activeCategory.value = null;
+        }
+    });
+
+    function isThemeDimmed(themeName) {
+        if (isFilteredOut(themeName)) return true;
+        return hoveredEventName !== null && !activeHoverThemes.includes(themeName);
+    }
 
     // ─── DATA PROCESSING ──────────────────────────────────────────────────────
     const processData = (rawData) => {
@@ -447,51 +464,76 @@
 
     const audioMatches = (() => {
         const list = [];
-        const seen = new Set();
+        const byKey = new Map();
         for (const sideData of baseData) {
             for (const theme of sideData.themesData) {
                 for (const d of theme.circlePoints) {
-                    if (
-                        d.isCenterMatch &&
-                        d.audio &&
-                        !seen.has(d.audio + d.parsedDate.getTime())
-                    ) {
-                        seen.add(d.audio + d.parsedDate.getTime());
-                        list.push({
-                            audio: d.audio,
-                            segmentKey: d.segmentKey ?? yScale(d.parsedDate),
-                            circleId: d.event + yScale(d.parsedDate)
-                        });
+                    if (!d.isCenterMatch || !d.audio) continue;
+                    const key = d.audio + d.parsedDate.getTime();
+                    // Same clip appears once per side; remember every theme it sits in
+                    if (byKey.has(key)) {
+                        byKey.get(key).themes.add(theme.themeName);
+                        continue;
                     }
+                    const match = {
+                        audio: d.audio,
+                        segmentKey: d.segmentKey ?? yScale(d.parsedDate),
+                        circleId: d.event + yScale(d.parsedDate),
+                        themes: new Set([theme.themeName])
+                    };
+                    byKey.set(key, match);
+                    list.push(match);
                 }
             }
         }
         return list;
     })();
 
+    // Muted by the nav key filter: none of the clip's themes is the active category
+    function isAudioFilteredOut(match) {
+        return [...match.themes].every((t) => isFilteredOut(t));
+    }
+
     const allPickEvents = (() => {
-        const seen = new Set();
+        const byEvent = new Map();
         const picks = [];
         for (const sideData of baseData) {
             for (const [themeIndex, theme] of sideData.themesData.entries()) {
                 for (const d of theme.circlePoints) {
-                    if (d.isPick && !seen.has(d.event)) {
-                        seen.add(d.event);
-                        picks.push({
-                            event: d.event,
-                            date: d.date,
-                            eventSecondary: d.eventSecondary,
-                            color: colors[themeIndex],
-                            cy: yScale(d.parsedDate),
-                            activationKey: d.segmentKey ?? yScale(d.parsedDate),
-                            pickLetter: d.pickLetter
-                        });
+                    if (!d.isPick) continue;
+                    // A pick can sit in a different theme on each side; keep all of them
+                    if (byEvent.has(d.event)) {
+                        byEvent.get(d.event).themes.add(theme.themeName);
+                        continue;
                     }
+                    const pick = {
+                        themes: new Set([theme.themeName]),
+                        event: d.event,
+                        date: d.date,
+                        eventSecondary: d.eventSecondary,
+                        color: colors[themeIndex],
+                        cy: yScale(d.parsedDate),
+                        activationKey: d.segmentKey ?? yScale(d.parsedDate),
+                        pickLetter: d.pickLetter
+                    };
+                    byEvent.set(d.event, pick);
+                    picks.push(pick);
                 }
             }
         }
         return picks.sort((a, b) => a.cy - b.cy);
     })();
+
+    // Picks shown in the blowout's mini-timeline and prev/next: only the
+    // filtered category's picks while a key filter is on, in that category's color
+    const pickEvents = $derived.by(() => {
+        const cat = activeCategory.value;
+        if (cat === null) return allPickEvents;
+        const color = colors[themes.indexOf(cat)];
+        return allPickEvents
+            .filter((p) => p.themes.has(cat))
+            .map((p) => ({ ...p, color }));
+    });
 
     let currentPlayingAudioCircleId = $state(null);
 
@@ -511,9 +553,23 @@
         for (const match of audioMatches) {
             const isActive = activeSegmentKeys.has(match.segmentKey);
             const wasActive = currentlyActiveAudioKeys.has(match.segmentKey);
+            const filteredOut = isAudioFilteredOut(match);
+
+            // Turning a filter on stops a clip that's now filtered out
+            if (filteredOut && currentPlayingAudioCircleId === match.circleId) {
+                if (activeAudio) {
+                    activeAudio.pause();
+                    activeAudio.currentTime = 0;
+                    activeAudio = null;
+                }
+                currentPlayingAudioCircleId = null;
+            }
 
             if (isActive && !wasActive) {
+                // Still marked active when filtered out, so clearing the
+                // filter later doesn't suddenly play a clip scrolled past
                 currentlyActiveAudioKeys.add(match.segmentKey);
+                if (filteredOut) continue;
                 currentPlayingAudioCircleId = match.circleId;
 
                 const audioPath = `${base}/assets/audio/clips/${match.audio}.mp3`;
@@ -569,7 +625,60 @@
     });
 
     // ─── INSTRUCTIONS STATE ───────────────────────────────────────────────────
-    let currentInstructionIndex = $state(undefined);
+    // The active step is worked out from the scroll position on every scroll,
+    // with the same rule Scrolly used (the step showing the most pixels in the
+    // viewport wins; none in view → undefined). Scrolly read this from
+    // IntersectionObserver callbacks, which can arrive late or be skipped on
+    // fast scrolls (worst scrolling up), leaving the instructions on a stale step.
+    let figureEl = $state(null);
+    let figurePageTop = $state(0);
+
+    function measureFigureTop() {
+        if (!figureEl) return;
+        figurePageTop = figureEl.getBoundingClientRect().top + window.scrollY;
+    }
+
+    $effect(() => {
+        // Re-measure whenever layout may have shifted
+        windowHeight;
+        svgWidth;
+        svgHeight;
+        measureFigureTop();
+        window.addEventListener("load", measureFigureTop, { once: true });
+        return () => window.removeEventListener("load", measureFigureTop);
+    });
+
+    const stepBounds = $derived(
+        copy.timelineInstructions.map((step, i) => {
+            const next = copy.timelineInstructions[i + 1];
+            const start = yScale(new Date(step.date));
+            const end = next ? yScale(new Date(next.date)) : svgHeight;
+            return [start, end];
+        })
+    );
+
+    const scrollyIndex = $derived.by(() => {
+        const viewTop = timelineScroll - figurePageTop;
+        const viewBottom = viewTop + windowHeight;
+        let maxPixels = 0;
+        let maxIndex;
+        stepBounds.forEach(([start, end], i) => {
+            const pixels = Math.min(end, viewBottom) - Math.max(start, viewTop);
+            if (pixels > maxPixels) {
+                maxPixels = pixels;
+                maxIndex = i;
+            }
+        });
+        return maxIndex;
+    });
+
+    // At the very top of the page the reader is always on the title step,
+    // however the scrolly measures it: the intro steps are short (half a year
+    // each), so on tall screens step 1 can show more pixels than step 0 at
+    // scroll 0, which would skip the title and auto-mute via skipAudioChoice.
+    const currentInstructionIndex = $derived(
+        timelineScroll < 10 ? 0 : scrollyIndex
+    );
 
     // Curtain only closes again when the reader is back on the first step;
     // leaving the scrolly (undefined index, e.g. into the Outro) keeps it open
@@ -589,6 +698,10 @@
     // Each step hides once the timeline passes its end date: an explicit
     // `endDate` in copy, else the cutoff for the intro steps, else one year
     // after the step's own date (for later steps like the 2002 one).
+    // If the next step is more than bigGapScreens away, a step hides after
+    // maxStepScreens of scrolling (both in screen heights)
+    const bigGapScreens = 1.5;
+    const maxStepScreens = 0.8;
     const instructionsIndex = $derived.by(() => {
         const step = copy.timelineInstructions[currentInstructionIndex];
         if (!step) return currentInstructionIndex;
@@ -598,8 +711,19 @@
             : start < instructionsCutoff
               ? instructionsCutoff
               : d3.timeYear.offset(start, 1);
-        const date = yScale.invert(timelineScroll + windowHeight / 2);
-        return date >= end ? -1 : currentInstructionIndex;
+        const midpointY = timelineScroll + windowHeight / 2;
+        // An explicit endDate always wins. Otherwise, when the next step is far
+        // away (a big gap), hide this one after maxStepScreens of scrolling
+        // instead of letting it linger; closely spaced steps hand off as before.
+        const startY = yScale(start);
+        const next = copy.timelineInstructions[currentInstructionIndex + 1];
+        const gapY = next ? yScale(new Date(next.date)) - startY : Infinity;
+        const isBigGap = gapY > windowHeight * bigGapScreens;
+        const endY =
+            step.endDate || !isBigGap
+                ? yScale(end)
+                : Math.min(yScale(end), startY + windowHeight * maxStepScreens);
+        return midpointY >= endY ? -1 : currentInstructionIndex;
     });
 
     // If the page loads already past the sound on/off step (e.g. a refresh
@@ -697,13 +821,112 @@
             };
         });
     });
+
+    // ─── TOOLTIP COLLISION AVOIDANCE ──────────────────────────────────────────
+    // Tooltips sit beside their dot, so events a few days apart pile on top of
+    // each other. Per side, stack overlapping tooltips vertically and center
+    // each stack on its dots, so every tooltip stays as close to its dot as it can.
+    const TOOLTIP_GAP = -4;
+    const CENTER_DOT_RADIUS = 14; // center/pick dot radius in Side.Circle
+    const CENTER_TOOLTIP_OFFSET = 18; // dot radius + 4px; matches .is-center translates in Tooltip
+    let tooltipHeights = $state({}); // uniqueId -> measured height (px)
+
+    function estimateTooltipHeight(circle) {
+        // padding + border + one ~18px line each for date, event, secondary
+        return 20 + 18 * (circle.eventSecondary ? 3 : 2);
+    }
+
+    // Center tooltips must never cover a dot. Going top to bottom, each one sits
+    // directly above its own dot if that spot is free; otherwise directly
+    // below it (pushed down only as far as the tooltip/dot above requires).
+    // "Free" means clear of every tooltip and dot already placed above it.
+    function layoutCenterTooltips(items, offsets) {
+        const OFF = CENTER_TOOLTIP_OFFSET;
+        items.sort((a, b) => a.cy - b.cy);
+
+        let floor = -Infinity; // lowest occupied y so far (tooltip or dot)
+        for (const it of items) {
+            const aboveTop = it.cy - OFF - it.h;
+            if (aboveTop >= floor + TOOLTIP_GAP) {
+                offsets[it.id] = { dy: 0, below: false };
+                floor = it.cy + CENTER_DOT_RADIUS;
+            } else {
+                const top = Math.max(it.cy + OFF, floor + TOOLTIP_GAP);
+                offsets[it.id] = { dy: top - (it.cy + OFF), below: true };
+                floor = top + it.h;
+            }
+        }
+    }
+
+    const tooltipOffsets = $derived.by(() => {
+        const groups = new Map();
+        const centerItems = [];
+        // A center match exists on both sides with the same id; lay it out once
+        const seenCenter = new Set();
+        for (const sideData of renderedData) {
+            for (const theme of sideData.themesData) {
+                // Filtered-out tooltips are hidden, so they shouldn't push others around
+                if (isFilteredOut(theme.themeName)) continue;
+                for (const circle of theme.circles) {
+                    const id = circle.event + circle.cy;
+                    const isCenter = Math.abs(circle.cx - svgWidth / 2) < 1;
+                    const h = tooltipHeights[id] ?? estimateTooltipHeight(circle);
+                    if (isCenter) {
+                        if (!seenCenter.has(id)) {
+                            seenCenter.add(id);
+                            centerItems.push({ id, h, cy: circle.cy });
+                        }
+                        continue;
+                    }
+                    // Side tooltips are vertically centered on their dot
+                    const key = sideData.side;
+                    if (!groups.has(key)) groups.set(key, []);
+                    groups.get(key).push({ id, h, target: circle.cy });
+                }
+            }
+        }
+
+        const offsets = {};
+        layoutCenterTooltips(centerItems, offsets);
+        for (const items of groups.values()) {
+            items.sort((a, b) => a.target - b.target);
+            const blocks = [];
+            for (const item of items) {
+                blocks.push({ items: [item], top: item.target - item.h / 2, height: item.h });
+                // Merge with the previous block while they collide, re-centering each time
+                while (blocks.length > 1) {
+                    const b = blocks[blocks.length - 1];
+                    const a = blocks[blocks.length - 2];
+                    if (a.top + a.height + TOOLTIP_GAP <= b.top) break;
+                    blocks.pop();
+                    a.items.push(...b.items);
+                    let y = 0;
+                    let idealTopSum = 0;
+                    for (const it of a.items) {
+                        idealTopSum += it.target - it.h / 2 - y;
+                        y += it.h + TOOLTIP_GAP;
+                    }
+                    a.height = y - TOOLTIP_GAP;
+                    a.top = idealTopSum / a.items.length;
+                }
+            }
+            for (const block of blocks) {
+                let y = block.top;
+                for (const it of block.items) {
+                    offsets[it.id] = { dy: y + it.h / 2 - it.target, below: false };
+                    y += it.h + TOOLTIP_GAP;
+                }
+            }
+        }
+        return offsets;
+    });
 </script>
 
 <svelte:window bind:scrollY bind:innerHeight={windowHeight} />
 
 <!-- Blowout overlay: expands via clip-path from center when a pick event fires -->
 <Blowout
-    {allPickEvents}
+    allPickEvents={pickEvents}
     {activeBlowoutId}
     {blowoutData}
     {blowoutColor}
@@ -714,7 +937,7 @@
     onNext={() => navigateBlowout(1)}
     onNavigateTo={navigateToIndex}
     canGoPrev={currentPickIndex > 0}
-    canGoNext={currentPickIndex < allPickEvents.length - 1}
+    canGoNext={currentPickIndex < pickEvents.length - 1}
     currentIndex={currentPickIndex}
 />
 
@@ -730,13 +953,14 @@
             {instructionsVisible}
             {timelineSectionElement}
             index={currentInstructionIndex}
+            {instructionsIndex}
             onYearSelect={scrollToYear}
             {currentYear}
             {activeBlowoutId}
             {blowoutData}
         />
     </div>
-    <figure style="height: {totalHeight}px;" bind:clientWidth={svgWidth}>
+    <figure style="height: {totalHeight}px;" bind:clientWidth={svgWidth} bind:this={figureEl}>
         <!-- HTML tooltip layer: sits above SVG -->
         <div class="html-overlay" style="height: {svgHeight}px;">
             <div class="curtain-container">
@@ -752,18 +976,18 @@
                     ></div>
                 {/each}
             </div>
-            <Scrolly bind:value={currentInstructionIndex}>
-                {#each copy.timelineInstructions as step, i}
-                    {@const nextStep = copy.timelineInstructions[i + 1]}
-                    <div
-                        style="position: absolute; top: {yScale(
-                            new Date(step.date)
-                        )}px; height: {nextStep
-                            ? yScale(new Date(nextStep.date)) - yScale(new Date(step.date))
-                            : svgHeight - yScale(new Date(step.date))}px; width: 100%;"
-                    ></div>
-                {/each}
-            </Scrolly>
+            <!-- Step markers: the active step is computed from scroll position
+                 (scrollyIndex); these stay as scroll targets for selectAudioOption -->
+            {#each copy.timelineInstructions as step, i}
+                {@const nextStep = copy.timelineInstructions[i + 1]}
+                <div
+                    style="position: absolute; top: {yScale(
+                        new Date(step.date)
+                    )}px; height: {nextStep
+                        ? yScale(new Date(nextStep.date)) - yScale(new Date(step.date))
+                        : svgHeight - yScale(new Date(step.date))}px; width: 100%;"
+                ></div>
+            {/each}
             <Instructions
                 index={instructionsIndex}
             />
@@ -772,13 +996,18 @@
                     {#each theme.circles as circle (circle.event + circle.cy)}
                         {@const uniqueId = circle.event + circle.cy}
                         {@const isCenter = Math.abs(circle.cx - svgWidth / 2) < 1}
-                        {#if circle.cy <= timelineScroll + windowHeight * 0.7 || hoveredEventName === circle.event}
+                        {#if !isFilteredOut(theme.themeName) && (circle.cy <= timelineScroll + windowHeight * 0.7 || hoveredEventName === circle.event)}
                             <Tooltip
                                 {circle}
                                 {sideData}
                                 fill={theme.themeColor}
                                 {isCenter}
                                 {uniqueId}
+                                dy={tooltipOffsets[uniqueId]?.dy ?? 0}
+                                below={tooltipOffsets[uniqueId]?.below ?? false}
+                                onmeasure={(h) => {
+                                    if (tooltipHeights[uniqueId] !== h) tooltipHeights[uniqueId] = h;
+                                }}
                                 {hoveredId}
                                 {hoveredEventName}
                                 isPick={circle.isPick}
@@ -834,16 +1063,14 @@
                                         d={theme.pathD}
                                         stroke={theme.themeColor}
                                         {pathStrokeWidth}
-                                        isDimmed={hoveredEventName !== null &&
-                                            !activeHoverThemes.includes(theme.themeName)}
+                                        isDimmed={isThemeDimmed(theme.themeName)}
                                     />
                                     {#if theme.extensionD && outroHeight > 0}
                                         <Path
                                             d={theme.extensionD}
                                             stroke="url(#outro-fade-{themeIndex})"
                                             {pathStrokeWidth}
-                                            isDimmed={hoveredEventName !== null &&
-                                                !activeHoverThemes.includes(theme.themeName)}
+                                            isDimmed={isThemeDimmed(theme.themeName)}
                                         />
                                     {/if}
                                 </g>
@@ -860,7 +1087,8 @@
                                             fill={theme.themeColor}
                                             centerX={svgWidth / 2}
                                             {hoveredEventName}
-                                            isDimmed={hoveredEventName !== null && !activeHoverThemes.includes(theme.themeName)}
+                                            isDimmed={isThemeDimmed(theme.themeName)}
+                                            isFilteredOut={isFilteredOut(theme.themeName)}
                                             isPick={circle.isPick}
                                             pickLetter={circle.pickLetter}
                                             isPlayingAudio={currentPlayingAudioCircleId === (circle.event + circle.cy)}
@@ -896,7 +1124,7 @@
     }
     .sticky-header {
         position: sticky;
-        top: 0.5rem;
+        top: 0;
         left: 0;
         height: 1.75rem;
         width: 100%;

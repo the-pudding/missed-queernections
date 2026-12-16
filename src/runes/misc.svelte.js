@@ -82,3 +82,5 @@ export const queernections = derived([addedEvents, visitors], ([$addedEvents, $v
 
 export const isAudioMuted = $state({ value: false });
 export const audioUnlocked = $state({ value: false });
+// Category (theme) picked in the nav key; null shows every category
+export const activeCategory = $state({ value: null });

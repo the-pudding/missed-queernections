@@ -194,7 +194,7 @@
         left: 50%;
         transform: translate(-50%, -50%);
         padding: 1rem;
-        max-width: 400px;
+        max-width: 500px;
         z-index: 1000;
         display: flex;
         flex-direction: column;
@@ -236,6 +236,7 @@
     .img-wrapper {
         position: relative;
         width: 100%;
+        max-width: 300px;
         height: 100%;
         aspect-ratio: 1;
         overflow: hidden;
@@ -246,6 +247,7 @@
 
     .img-wrapper img {
         width: 100%;
+        max-width: 300px;
         height: 100%;
         object-fit: cover;
         display: block;

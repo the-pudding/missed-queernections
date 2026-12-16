@@ -4,6 +4,7 @@
 	import { addedEvents, userId, longThemes, isAudioMuted, colors, famous } from "$runes/misc.svelte.js";
     import * as db from "$utils/database.js";
     import tilt from "$actions/tilt.js";
+    import { ExternalLink } from "@lucide/svelte";
 
     const copy = getContext("copy");
 
@@ -35,7 +36,7 @@
     );
     const videoUrl = $derived(
         eventObject?.img
-            ? `${base}/assets/video/${eventObject.img.replace(/\.[^.]+$/, '.mp4')}`
+            ? `${base}/assets/video/${eventObject.video}`
             : null
     );
     const blowoutTheme = $derived(
@@ -281,15 +282,31 @@
 
         <div class="blowout-content-wrapper" bind:this={wrapperEl}>
             <div class="blowout-content">
-				<div
-					class="img-wrapper"
-					style:--animated-gradient={animatedGradient}
-					use:tilt={{ enabled: activeBlowoutId !== null }}
-				>
-                	{#if videoUrl}
-                		<video class="blowout-image" src={videoUrl} autoplay muted loop playsinline></video>
-                	{/if}
-				</div>
+				<figure class="img-wrapper">
+                    <div
+                        class="media-box"
+                        style:--animated-gradient={animatedGradient}
+                        use:tilt={{ enabled: activeBlowoutId !== null }}
+                    >
+                        {#if videoUrl}
+                            <video 
+                                class="blowout-image" 
+                                src={videoUrl} 
+                                autoplay 
+                                muted 
+                                loop 
+                                playsinline
+                                aria-hidden="true"
+                            ></video>
+                        {/if}
+                    </div>
+                    {#if eventObject?.credit}
+                        <figcaption>
+                            {@html eventObject.credit}
+                            <ExternalLink size={12} strokeWidth={2} aria-hidden="true" />
+                        </figcaption>
+                    {/if}
+				</figure>
                 <div class="text-wrapper">
                     <h3>
                         <button
@@ -351,7 +368,6 @@
                                     class="graf"
                                     class:highlighted={i === activeGrafIndex}
                                     class:seekable={canSeek}
-                                    data-speaker={graf.showSpeaker ? graf.speaker : undefined}
                                     role={canSeek ? "button" : undefined}
                                     tabindex={canSeek ? 0 : undefined}
                                     onclick={() => seekToGraf(i)}
@@ -362,17 +378,22 @@
                                         }
                                     }}
                                 >
-                                    {@html graf.words}
+                                    {#if graf.showSpeaker}
+                                        <span class="speaker">{graf.speaker}<span class="sr-only">:</span></span>
+                                    {/if}
+                                    <span class="words">{@html graf.words}</span>
                                 </p>
                             {/each}
                         </div>
                     {:else}
                         <div class="essay-text">
                             {#each eventObject.text as graf, i}
-                                <p
-                                    class="graf"
-                                    data-speaker={i === 0 ? eventObject.perspective : undefined}
-                                >{@html graf.value}</p>
+                                <p class="graf">
+                                    {#if i === 0}
+                                        <span class="speaker">{eventObject.perspective}<span class="sr-only">:</span></span>
+                                    {/if}
+                                    <span class="words">{@html graf.value}</span>
+                                </p>
                             {/each}
                         </div>
                     {/if}
@@ -589,13 +610,20 @@
         width: 100%;
         max-width: 1000px;
         aspect-ratio: 2 / 1;
-        overflow: hidden;
-        isolation: isolate;
-        margin-bottom: 3rem;
+        margin-bottom: 5rem;
         /* transform, shadow and glare come from use:tilt (styles/tilt.css) */
     }
 
-	.img-wrapper::after {
+    .media-box {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 2 / 1;
+        overflow: hidden;
+        isolation: isolate;
+        /* transform, shadow and glare come from use:tilt (styles/tilt.css) */
+    }
+
+	.media-box::after {
         content: "";
         position: absolute;
         inset: 0;
@@ -605,6 +633,23 @@
         mix-blend-mode: multiply;
         opacity: 0.6;
         pointer-events: none;
+    }
+
+    .img-wrapper figcaption {
+        margin-top: 0.75rem;
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 0.25rem;
+        color: var(--color-bg);
+        opacity: 0.8;
+    }
+
+    :global(.img-wrapper figcaption a) {
+        font-size: var(--12px);
+        color: var(--color-bg);
+        text-decoration: underline;
+        text-decoration-color: var(--color-bg);
     }
 
     .blowout-image {
@@ -639,23 +684,45 @@
         background-color: rgba(255, 255, 255, 0.12);
     }
 
-    /* Speaker (dialogue) or author (essay) sits in a left gutter beside the text */
-    .audio-captions .graf,
-    .essay-text .graf {
-        position: relative;
-        padding-left: 7rem;
+    /* Speaker (dialogue) or author (essay) sits in a left gutter beside the text.
+       The container defines the columns; each paragraph is a subgrid row, so
+       the gutter is the same width for every paragraph. */
+    .audio-captions,
+    .essay-text {
+        display: grid;
+        grid-template-columns: 6rem 1fr;
+        column-gap: 1rem;
+        row-gap: 1.5rem;
+        margin: 1.5rem 0;
     }
 
-    .audio-captions .graf[data-speaker]::before,
-    .essay-text .graf[data-speaker]::before {
-        content: attr(data-speaker);
-        position: absolute;
-        left: 0;
-        top: 0;
-        width: 6rem;
+    .audio-captions .graf,
+    .essay-text .graf {
+        display: grid;
+        grid-template-columns: subgrid;
+        grid-column: 1 / -1;
+        align-items: start;
+        margin: 0;
+        padding: 0.5rem 0 0 0;
+    }
+
+    /* Trim the space above the first line down to the cap height, so the name
+       and the text line up visually even though the fonts differ */
+    .graf .speaker,
+    .graf .words {
+        text-box-trim: trim-start;
+        text-box-edge: cap alphabetic;
+    }
+
+    .graf .speaker {
+        grid-column: 1;
         font-family: var(--marsha);
         font-weight: 700;
         text-transform: uppercase;
+    }
+
+    .graf .words {
+        grid-column: 2;
     }
 
     .spacer {
@@ -871,16 +938,19 @@
 
     @media(max-width: 760px) {
         /* Collapse the speaker gutter: name stacks above the paragraph */
-        .audio-captions .graf,
-        .essay-text .graf {
-            padding-left: 0;
+        .audio-captions,
+        .essay-text {
+            grid-template-columns: 1fr;
         }
 
-        .audio-captions .graf[data-speaker]::before,
-        .essay-text .graf[data-speaker]::before {
-            position: static;
-            display: block;
-            width: auto;
+        .audio-captions .graf,
+        .essay-text .graf {
+            row-gap: 0.5rem;
+        }
+
+        .graf .speaker,
+        .graf .words {
+            grid-column: 1;
         }
 
         .blowout-content-wrapper {

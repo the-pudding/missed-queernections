@@ -6,7 +6,7 @@
 	import { instructionStep, colors } from "$runes/misc.svelte.js";
 	import VolumeOff from "$svg/icons/volume-off.svg";
     import Volume2 from "$svg/icons/volume-2.svg";
-    import { isAudioMuted, audioUnlocked } from "$runes/misc.svelte.js";
+    import { isAudioMuted, audioUnlocked, activeCategory } from "$runes/misc.svelte.js";
 
 	const copy = getContext("copy");
 
@@ -16,6 +16,8 @@
 		instructionsVisible,
 		timelineSectionElement,
 		index = -1,
+		// The step whose instruction text is on screen (-1 once it has hidden)
+		instructionsIndex = -1,
 		onYearSelect,
 		currentYear = null,
 		activeBlowoutId,
@@ -69,6 +71,11 @@
 		}, 2000);
 	}
 
+	// Clicking a key dot filters the timeline to that category; clicking it again clears
+	function toggleCategory(categoryShort) {
+		activeCategory.value = activeCategory.value === categoryShort ? null : categoryShort;
+	}
+
 	function toggleMute() {
         isAudioMuted.value = !isAudioMuted.value;
     }
@@ -101,7 +108,7 @@
 	</defs>
 </svg>
 
-<div class="timeline-nav">
+<div class="timeline-nav" class:no-blur={index < 1}>
 	<p id="Ashleé-target-nameplate" class="name" class:nav-hidden={index < 2 || activeBlowoutId !== null} class:dimmed={index === 4}>Ashleé</p>
 	<div class="middle-wrapper" class:nav-hidden={index < 1}>
 		<div class="top-row">
@@ -118,7 +125,11 @@
 				</select>
 			</div>
 			<div class="btn-wrapper" class:nav-hidden={hideAudioToggle}>
-				<label for="audio-toggle" class:black-lbl={activeBlowoutId}>Sound</label>
+				<label
+					for="audio-toggle"
+					class:black-lbl={activeBlowoutId}
+					style:--lbl-glow={blowoutData?.color}
+				>Sound</label>
 				<button onclick={toggleMute} class="btn-toggle" aria-label="Toggle audio">
 					{#if isAudioMuted.value}
 						{@html VolumeOff}
@@ -132,12 +143,26 @@
 		</div>
 		<div id="key" class:nav-hidden={index < 7 || activeBlowoutId !== null}>
 			{#each keyData as category, i}
-				<div class="category category-{category.categoryShort}">
+				<div
+					class="category category-{category.categoryShort}"
+					class:is-muted={activeCategory.value !== null && activeCategory.value !== category.categoryShort}
+				>
 					<div class="goo-wrapper" style="filter:url(#gooey)">
 						<div
 							class="dot"
-							role="tooltip"
+							class:is-active={activeCategory.value === category.categoryShort}
+							role="button"
+							tabindex="0"
+							aria-pressed={activeCategory.value === category.categoryShort}
+							aria-label="Show only {category.categoryLong}"
 							style="background-color: {colors[i]}"
+							onclick={() => toggleCategory(category.categoryShort)}
+							onkeydown={(e) => {
+								if (e.key === "Enter" || e.key === " ") {
+									e.preventDefault();
+									toggleCategory(category.categoryShort);
+								}
+							}}
 							onmouseenter={() => (userHoveredIndex = i)}
 							onmouseleave={() => (userHoveredIndex = null)}
 						></div>
@@ -146,7 +171,7 @@
 							style="background-color: {colors[i]}"
 							class:visible={userHoveredIndex !== null
 								? i === userHoveredIndex
-								: i === animatedVisibleIndex || (i === 1 && index === 7)}
+								: i === animatedVisibleIndex || (i === 1 && instructionsIndex === 7)}
 						>
 							<p><span>{category.categoryLong}</span></p>
 							<p>{category.definition}</p>
@@ -167,7 +192,41 @@
 		justify-content: space-between;
 		width: 100%;
 		pointer-events: none;
-		padding: 0 0.5rem;
+		padding: 0.25rem 0.5rem;
+		position: relative;
+		isolation: isolate; /* keeps the ::before blur layer behind the nav's content */
+		/* Space left unblurred on each side: clears the side paths and the
+		   nameplates, and in the blowout the close button (left) and the
+		   mini-timeline (right). Same width whether the blowout is open or not. */
+		--blur-side-gap: 9rem;
+	}
+
+	/* Blur band: fixed width (full width minus the side gaps), so it covers
+	   the blowout's video and text as well as the nav controls. Two masks
+	   intersect: one fades the bottom edge (the band extends past the nav so
+	   the falloff is gradual), one softens the left and right edges. */
+	.timeline-nav::before {
+		content: "";
+		position: absolute;
+		inset: 0 var(--blur-side-gap) -2rem var(--blur-side-gap);
+		z-index: -1;
+		pointer-events: none;
+		backdrop-filter: blur(2px);
+		-webkit-backdrop-filter: blur(2px);
+		mask-image:
+			linear-gradient(to bottom, black 50%, transparent),
+			linear-gradient(to right, transparent, black 2rem, black calc(100% - 2rem), transparent);
+		mask-composite: intersect;
+		-webkit-mask-image:
+			linear-gradient(to bottom, black 50%, transparent),
+			linear-gradient(to right, transparent, black 2rem, black calc(100% - 2rem), transparent);
+		-webkit-mask-composite: source-in;
+		transition: opacity 0.4s ease;
+	}
+
+	/* Hidden on the title step, along with the middle controls */
+	.timeline-nav.no-blur::before {
+		opacity: 0;
 	}
 
 	.middle-wrapper {
@@ -205,6 +264,13 @@
 
 	label.black-lbl {
 		color: var(--color-bg);
+		/* Glow in the blowout's color so the label separates from blowout
+		   text it overlaps; stacked shadows make a solid halo, not a smudge */
+		text-shadow:
+			0 0 2px var(--lbl-glow, transparent),
+			0 0 4px var(--lbl-glow, transparent),
+			0 0 8px var(--lbl-glow, transparent),
+			0 0 12px var(--lbl-glow, transparent);
 	}
 
 	.btn-wrapper {
@@ -320,6 +386,22 @@
 		transform: scale(1.1);
 	}
 
+	/* Selected category: bigger dot. (Rings or shadows would get melted by
+	   the gooey filter, so scale is the signal.) */
+	.dot.is-active {
+		transform: scale(1.25);
+	}
+
+	/* Other categories while a filter is on. Opacity goes on .category,
+	   outside the gooey filter: inside it, low alpha gets thresholded away. */
+	.category {
+		transition: opacity 0.3s ease;
+	}
+
+	.category.is-muted {
+		opacity: 0.35;
+	}
+
 	.desc {
 		position: absolute;
 		top: 2rem; /* pushed a little below the dot */
@@ -360,6 +442,7 @@
 		.timeline-nav {
 			align-items: flex-start;
 			padding: 0.125rem;
+			--blur-side-gap: 7rem;
 		}
         .name {
             font-size: var(--16px);

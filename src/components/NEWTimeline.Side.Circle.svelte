@@ -8,6 +8,7 @@
         isPick,
         pickLetter,
         isDimmed,
+        isFilteredOut = false, // hidden by the nav key filter: no clicks, no animation
         onhover,
         onleave,
         hoveredEventName,
@@ -21,6 +22,11 @@
         Boolean(circle.isCenterMatch) || Math.abs(circle.cx - centerX) < 1
     );
     const r = $derived(isPick || isCenterMatch ? 14 : 7);
+    // Filtered-out picks stay drawn (faded) but can't be clicked or hovered
+    const isInteractive = $derived(isPick && !isFilteredOut);
+    const showPickRings = $derived(isPick && pickAtCenter && !isFilteredOut);
+    // Click/tap target radius for picks; bigger than the visible dot
+    const hitRadius = 36;
 
     function handleTransitionEnd(event) {
         if (event.propertyName.includes("transform")) {
@@ -56,17 +62,23 @@
     ontransitionend={handleTransitionEnd}
     class:is-active-hover={isHoveredAcrossTimeline}
     class:is-dimmed={isDimmed}
-    class:is-pick={isPick}
-    role={isPick ? "button" : "presentation"}
-    tabindex={isPick ? 0 : undefined}
-    onclick={isPick ? onclick : undefined}
-    onkeydown={isPick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onclick?.(); } } : undefined}
-    onmouseenter={onhover}
-    onmouseleave={onleave}
+    class:is-pick={isInteractive}
+    class:is-filtered-out={isFilteredOut}
+    role={isInteractive ? "button" : "presentation"}
+    tabindex={isInteractive ? 0 : undefined}
+    onclick={isInteractive ? onclick : undefined}
+    onkeydown={isInteractive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onclick?.(); } } : undefined}
+    onmouseenter={isFilteredOut ? undefined : onhover}
+    onmouseleave={isFilteredOut ? undefined : onleave}
 >
+    <!-- Invisible, larger click target for picks (outside pulse-wrapper so it doesn't scale) -->
+    {#if isInteractive}
+        <circle cx={0} cy={0} r={hitRadius} class="hit-area" />
+    {/if}
+
     <!-- Scalable inner group containing all visuals (dot, shockwave, icons) -->
-    <g class="pulse-wrapper" class:audio-pulsing={isPlayingAudio}>
-        {#if isPick && pickAtCenter}
+    <g class="pulse-wrapper" class:audio-pulsing={isPlayingAudio && !isFilteredOut}>
+        {#if showPickRings}
             {#each colors as color, i}
                 <circle
                     cx={0}
@@ -118,8 +130,17 @@
         cursor: pointer;
     }
 
+    .hit-area {
+        fill: transparent;
+        pointer-events: all;
+    }
+
     .circle-container.is-dimmed {
         opacity: 0.1;
+    }
+
+    .circle-container.is-filtered-out {
+        pointer-events: none;
     }
 
     /* INNER GROUP TRANSFORM ORIGIN & PULSE */

@@ -14,8 +14,17 @@
         hoveredId,
         hoveredEventName,
         onhover,
-        onleave
+        onleave,
+        dy = 0, // vertical nudge from the parent's collision-avoidance pass
+        below = false, // center tooltips only: sit under the dot instead of over it
+        onmeasure
     } = $props();
+
+    // offsetHeight ignores the hover scale transform, so this stays stable
+    let contentHeight = $state(0);
+    $effect(() => {
+        if (contentHeight) onmeasure?.(contentHeight);
+    });
 
     let isAdded = $derived(
         $addedEvents.includes(String(circle.event ?? "").trim())
@@ -61,14 +70,16 @@
     class:side-jan={sideData.side === "jan"}
     class:side-ashlee={sideData.side === "ashleé"}
     class:is-center={isCenter}
+    class:is-below={isCenter && below}
     class:is-hovered={hoveredId === uniqueId}
     class:is-dimmed={hoveredId !== null && hoveredEventName !== circle.event}
     class:is-active-hover={hoveredEventName === circle.event}
     class:is-added={isAdded}
-    style="left: {circle.cx}px; top: {circle.cy}px;"
+    style="left: {circle.cx}px; top: {circle.cy + dy}px;"
 >
     <div
         class="tooltip-content"
+        bind:offsetHeight={contentHeight}
         role="tooltip"
         onmouseenter={handleMouseEnter}
         onmouseleave={handleMouseLeave}
@@ -151,7 +162,12 @@
 
     /* CENTER MATCH: Move above the dot so it doesn't overlap either side */
     .html-tooltip.is-center {
-        transform: translate(-50%, calc(-100% - 10px)) !important;
+        transform: translate(-50%, calc(-100% - 18px)) !important;
+    }
+
+    /* CENTER, FLIPPED: under the dot when a neighbor already took the spot above */
+    .html-tooltip.is-center.is-below {
+        transform: translate(-50%, 18px) !important;
     }
 
     .tooltip-content {
@@ -188,6 +204,14 @@
         padding: 0;
         background-color: var(--color-fg);
         transition: transform 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    }
+
+    /* Invisible, larger click target around the small 14px button */
+    .add-btn::before {
+        content: "";
+        position: absolute;
+        inset: -10px;
+        border-radius: 50%;
     }
 
     .is-added .add-btn {
