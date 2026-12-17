@@ -5,6 +5,7 @@
     import { untrack } from "svelte";
     import { SvelteMap } from "svelte/reactivity";
     import { MOVE_MS } from "$utils/tween.svelte.js";
+    import { playClip } from "$utils/clipPlayer.js";
     import combinedData from "$data/combined.csv";
     import copy from "$data/copy.json";
     import {
@@ -14,7 +15,9 @@
         activeSection,
         instructionsVisible,
         isAudioMuted,
-        audioUnlocked
+        audioUnlocked,
+        isTouch,
+        setAudioPlaying
     } from "$runes/misc.svelte.js";
     import Path from "$components/NEWTimeline.Side.Path.svelte";
     import Circle from "$components/NEWTimeline.Side.Circle.svelte";
@@ -37,6 +40,16 @@
     let svgWidth = $state(0);
     let scrollY = $state(0);
     let windowHeight = $state(0);
+    // Viewport height that ignores mobile Safari's toolbar collapsing and
+    // expanding (documentElement.clientHeight stays at the small viewport;
+    // innerHeight jumps ~80px as you scroll). Used for the tooltip window, so
+    // tooltips at its edge don't hide and re-show when the toolbar moves.
+    let stableHeight = $state(0);
+    const measureStableHeight = () =>
+        (stableHeight = document.documentElement.clientHeight || window.innerHeight);
+    $effect(() => {
+        measureStableHeight();
+    });
     let maxScroll = $state(0);
     let pathStrokeWidth = $derived(svgWidth < 460 ? 4 : 6);
 
@@ -79,7 +92,16 @@
         for (const side of renderedData) {
             for (const theme of side.themesData) {
                 const found = theme.circles.find((c) => c.event === eventKey);
-                if (found) return { cx: found.cx, cy: found.cy, activationKey: found.activationKey };
+                if (!found) continue;
+                // Use where the dot is headed, not where it is drawn now: the
+                // segment flag (segmentOn) only flips in an effect after
+                // activeSegmentKeys changes, so found.cx can still be the lane x
+                const pulled = found.pullKey != null && activeSegmentKeys.has(found.pullKey);
+                return {
+                    cx: found.laneX + (pulled ? found.pullDx : 0),
+                    cy: found.cy,
+                    activationKey: found.activationKey
+                };
             }
         }
         return null;
@@ -128,15 +150,73 @@
         blowoutOriginY = origin.y;
     }
 
+    // Safari (desktop or iOS), not Chrome/Edge/Firefox, which also say "Safari" in their UA
+    const isSafari =
+        typeof navigator !== "undefined" &&
+        /^((?!chrome|chromium|crios|fxios|edg|android).)*safari/i.test(navigator.userAgent);
+
+    // Fade the chart out, jump while it's hidden (so the jump's unpainted
+    // frame never shows), wait two frames for the new spot to paint, then
+    // fade back in. `whileFadingIn` runs as the fade-in starts.
+    function fadeJump(jumpY, whileFadingIn) {
+        const fadeOut = figureEl.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: 150,
+            easing: "ease-in",
+            fill: "forwards"
+        });
+        fadeOut.onfinish = () => {
+            window.scrollTo({ top: jumpY, behavior: "instant" });
+            requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                    whileFadingIn?.();
+                    figureEl
+                        .animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: "ease-out" })
+                        .onfinish = () => fadeOut.cancel(); // its fill held opacity 0 until now
+                })
+            );
+        };
+    }
+
     function scrollToYear(yearStr) {
         const yearDate = new Date(parseInt(yearStr), 0, 1);
         const yPixel = yScale(yearDate);
         if (yPixel > maxScroll) maxScroll = yPixel;
         const targetScrollY = Math.max(0, yPixel - windowHeight / 2);
-        window.scrollTo({ top: targetScrollY, behavior: "smooth" });
+        const distance = targetScrollY - window.scrollY;
+        if (!figureEl || Math.abs(distance) < 1) {
+            window.scrollTo({ top: targetScrollY, behavior: "smooth" });
+            return;
+        }
+        // Touch screens: a smooth scroll across years of timeline makes every
+        // dot, line and tooltip on the way animate, which is janky on phones.
+        // Fade, jump straight there, fade back in.
+        if (isTouch.current) {
+            fadeJump(targetScrollY);
+            return;
+        }
+        // Desktop Safari can't keep up with that smooth scroll either: fade,
+        // jump to one screen short of the target, then fade back in while
+        // smooth scrolling the last screen. Other desktop browsers handle the
+        // full smooth scroll fine, and short jumps always just scroll.
+        const lead = windowHeight;
+        if (!isSafari || Math.abs(distance) <= lead * 2) {
+            window.scrollTo({ top: targetScrollY, behavior: "smooth" });
+            return;
+        }
+        fadeJump(targetScrollY - Math.sign(distance) * lead, () =>
+            window.scrollTo({ top: targetScrollY, behavior: "smooth" })
+        );
     }
 
     function closeBlowout() {
+        // Re-aim the closing circle at the open event's dot as it sits now.
+        // The origin was measured when the blowout opened or navigated, before
+        // the page finished scrolling (Safari) or the dot moved to center.
+        if (blowoutData) {
+            const origin = getCircleOrigin({ event: blowoutData.event, cy: blowoutData.cy });
+            blowoutOriginX = origin.x;
+            blowoutOriginY = origin.y;
+        }
         activeBlowoutId = null;
         blowoutData = null;
         document.body.style.overflow = "auto";
@@ -203,9 +283,9 @@
         return activeCategory.value !== null && themeName !== activeCategory.value;
     }
 
-    // The key only shows from step 7 on; scrolling back above it clears the filter
+    // The key only shows from step 8 on; scrolling back above it clears the filter
     $effect(() => {
-        if (currentInstructionIndex < 7 && activeCategory.value !== null) {
+        if (currentInstructionIndex < 8 && activeCategory.value !== null) {
             activeCategory.value = null;
         }
     });
@@ -406,63 +486,29 @@
     const baseData = processData(combinedData);
 
     // ─── AUDIO ENGINE & CROSSFADER ────────────────────────────────────────────
-    let activeAudio = null;
-    let activeFadeOuts = [];
+    // Clips fade in, fade out over their last moments, and fade out when
+    // stopped or replaced (see utils/clipPlayer.js), so nothing cuts abruptly
+    let activeClip = null;
     const currentlyActiveAudioKeys = new Set();
 
-    function playWithCrossfade(src, circleId, fadeDuration = 350) {
-        const clamp = (val) => Math.max(0, Math.min(1, val));
+    function stopActiveClip(fadeMs) {
+        activeClip?.stop(fadeMs);
+        activeClip = null;
+    }
 
-        if (activeAudio) {
-            const oldAudio = activeAudio;
-            activeFadeOuts.push(oldAudio);
-            const startVol = clamp(oldAudio.volume);
-            const startTime = performance.now();
-
-            function fadeOut(now) {
-                const elapsed = now - startTime;
-                const progress = elapsed / fadeDuration;
-                oldAudio.volume = clamp(startVol * (1 - progress));
-
-                if (progress < 1) {
-                    requestAnimationFrame(fadeOut);
-                } else {
-                    oldAudio.pause();
-                    oldAudio.currentTime = 0;
-                    activeFadeOuts = activeFadeOuts.filter((a) => a !== oldAudio);
-                }
-            }
-            requestAnimationFrame(fadeOut);
-        }
-
-        const newAudio = new Audio(src);
-        newAudio.volume = 0;
-        activeAudio = newAudio;
-
-        newAudio.addEventListener("ended", () => {
-            if (currentPlayingAudioCircleId === circleId) {
-                currentPlayingAudioCircleId = null;
+    function playWithCrossfade(src, circleId) {
+        // The old clip fades out while the new one fades in
+        stopActiveClip(400);
+        const clip = playClip(src, {
+            onEnded: () => {
+                if (currentPlayingAudioCircleId === circleId) currentPlayingAudioCircleId = null;
             }
         });
-
-        newAudio
-            .play()
-            .then(() => {
-                const startTime = performance.now();
-                function fadeIn(now) {
-                    const elapsed = now - startTime;
-                    const progress = elapsed / fadeDuration;
-                    newAudio.volume = clamp(progress);
-
-                    if (progress < 1 && activeAudio === newAudio) {
-                        requestAnimationFrame(fadeIn);
-                    }
-                }
-                requestAnimationFrame(fadeIn);
-            })
-            .catch((err) => {
-                console.warn("Audio playback blocked or failed:", err);
-            });
+        activeClip = clip;
+        clip.started.catch((err) => {
+            if (currentPlayingAudioCircleId === circleId) currentPlayingAudioCircleId = null;
+            if (err?.name !== "AbortError") console.warn("Audio playback blocked or failed:", err);
+        });
     }
 
     const audioMatches = (() => {
@@ -539,16 +585,17 @@
     });
 
     let currentPlayingAudioCircleId = $state(null);
+    // Drives the nav sound button's "playing" animation
+    $effect(() => {
+        setAudioPlaying("timeline", currentPlayingAudioCircleId !== null);
+        return () => setAudioPlaying("timeline", false);
+    });
 
     // ─── AUDIO PLAYBACK TRIGGER EFFECT ─────────────────────────────────────────
     $effect(() => {
         // If blowout overlay is active, audio is muted, or audio isn't unlocked -> pause & cancel
         if (activeBlowoutId !== null || isAudioMuted.value || !audioUnlocked.value) {
-            if (activeAudio) {
-                activeAudio.pause();
-                activeAudio.currentTime = 0;
-                activeAudio = null;
-            }
+            stopActiveClip();
             currentPlayingAudioCircleId = null;
             return;
         }
@@ -560,11 +607,7 @@
 
             // Turning a filter on stops a clip that's now filtered out
             if (filteredOut && currentPlayingAudioCircleId === match.circleId) {
-                if (activeAudio) {
-                    activeAudio.pause();
-                    activeAudio.currentTime = 0;
-                    activeAudio = null;
-                }
+                stopActiveClip();
                 currentPlayingAudioCircleId = null;
             }
 
@@ -671,9 +714,17 @@
                 return;
             }
             const start = performance.now();
+            // Segments flipped well above the screen (e.g. after jumping ahead
+            // with the year dropdown) snap instead of tweening unseen
+            const snapAbove = timelineScroll - windowHeight;
             for (const key of allActivationKeys) {
                 const target = active.has(key) ? 1 : 0;
                 if (segmentOn.get(key) !== (target === 1)) segmentOn.set(key, target === 1);
+                if (key < snapAbove) {
+                    segmentTweens.delete(key);
+                    if (segmentProgress.get(key) !== target) segmentProgress.set(key, target);
+                    continue;
+                }
                 const running = segmentTweens.get(key);
                 const current = segmentProgress.get(key) ?? 0;
                 if ((running ? running.to : current) === target) continue;
@@ -736,8 +787,8 @@
         })
     );
 
-    const scrollyIndex = $derived.by(() => {
-        const viewTop = timelineScroll - figurePageTop;
+    // The step showing the most pixels with the view's top at viewTop
+    function stepIndexAt(viewTop) {
         const viewBottom = viewTop + windowHeight;
         let maxPixels = 0;
         let maxIndex;
@@ -749,6 +800,50 @@
             }
         });
         return maxIndex;
+    }
+
+    const scrollyIndex = $derived(stepIndexAt(timelineScroll - figurePageTop));
+
+    // Intro progress bars in the nav (steps 1–7), 0..1 each: filled bars are
+    // steps passed, the partly filled one is where you are. A step's bar
+    // fills over the scroll range where that step's text is the one shown
+    // (its "reign" under the most-pixels rule above), so the bars and the
+    // text always agree on which step you're on.
+    const INTRO_FIRST_STEP = 1;
+    const INTRO_LAST_STEP = 7;
+    // viewTop where each step takes over: [i] = first viewTop showing step >= i.
+    // The index only grows as you scroll down, so binary search each one.
+    const stepReignStarts = $derived.by(() => {
+        if (!windowHeight) return [];
+        let lo0 = stepBounds[0][0] - windowHeight;
+        const hi0 = stepBounds[stepBounds.length - 1][1];
+        const starts = [];
+        for (let i = 0; i <= INTRO_LAST_STEP + 1; i++) {
+            let lo = lo0;
+            let hi = hi0;
+            while (hi - lo > 1) {
+                const m = (lo + hi) / 2;
+                if ((stepIndexAt(m) ?? -1) >= i) hi = m;
+                else lo = m;
+            }
+            starts.push(hi);
+            lo0 = lo;
+        }
+        return starts;
+    });
+    const introProgress = $derived.by(() => {
+        const viewTop = timelineScroll - figurePageTop;
+        const out = [];
+        for (let i = INTRO_FIRST_STEP; i <= INTRO_LAST_STEP; i++) {
+            const start = stepReignStarts[i];
+            const end = stepReignStarts[i + 1];
+            if (start === undefined || end === undefined || end <= start) {
+                out.push(0);
+                continue;
+            }
+            out.push(Math.min(1, Math.max(0, (viewTop - start) / (end - start))));
+        }
+        return out;
     });
 
     // At the very top of the page the reader is always on the title step,
@@ -765,6 +860,20 @@
     $effect(() => {
         if (currentInstructionIndex >= 1) curtainRevealed = true;
         else if (currentInstructionIndex === 0) curtainRevealed = false;
+    });
+
+    // Once the strips have dropped (1.5s + 6 × 200ms stagger), hide the
+    // curtain outright. Otherwise the dropped strips are only clipped by the
+    // container, and Safari can briefly paint them during fast scrolls.
+    const CURTAIN_DROP_MS = 1500 + (themes.length - 1) * 200;
+    let curtainGone = $state(false);
+    $effect(() => {
+        if (!curtainRevealed) {
+            curtainGone = false;
+            return;
+        }
+        const timer = setTimeout(() => (curtainGone = true), CURTAIN_DROP_MS + 100);
+        return () => clearTimeout(timer);
     });
 
     const instructionsCutoff = new Date("1992-06-01");
@@ -1001,10 +1110,13 @@
     // Tooltips reveal once their dot is 70% of the way down the screen.
     const TOOLTIP_SCROLL_STEP = 16;
     const tooltipRevealY = $derived(
-        Math.round((timelineScroll + windowHeight * 0.7) / TOOLTIP_SCROLL_STEP) * TOOLTIP_SCROLL_STEP
+        // floor, so the reveal line never passes the activation line
+        // (scroll + innerHeight * 0.7, and stableHeight <= innerHeight): a dot
+        // is pulled in before its tooltip shows, never after
+        Math.floor((timelineScroll + stableHeight * 0.7) / TOOLTIP_SCROLL_STEP) * TOOLTIP_SCROLL_STEP
     );
     const tooltipKeepY = $derived(
-        Math.round((timelineScroll - windowHeight * TOOLTIP_KEEP_SCREENS) / TOOLTIP_SCROLL_STEP) *
+        Math.round((timelineScroll - stableHeight * TOOLTIP_KEEP_SCREENS) / TOOLTIP_SCROLL_STEP) *
             TOOLTIP_SCROLL_STEP
     );
 
@@ -1245,7 +1357,7 @@
     });
 </script>
 
-<svelte:window bind:scrollY bind:innerHeight={windowHeight} />
+<svelte:window bind:scrollY bind:innerHeight={windowHeight} onresize={measureStableHeight} />
 
 <!-- Blowout overlay: expands via clip-path from center when a pick event fires -->
 <Blowout
@@ -1279,6 +1391,7 @@
             {instructionsIndex}
             onYearSelect={scrollToYear}
             {currentYear}
+            {introProgress}
             {activeBlowoutId}
             {blowoutData}
         />
@@ -1286,7 +1399,7 @@
     <figure style="height: {totalHeight}px;" bind:clientWidth={svgWidth} bind:this={figureEl}>
         <!-- HTML tooltip layer: sits above SVG -->
         <div class="html-overlay" style="height: {svgHeight}px;">
-            <div class="curtain-container">
+            <div class="curtain-container" class:gone={curtainGone}>
                 {#each themes as _, i}
                     <div
                         class="curtain-strip"
@@ -1319,7 +1432,14 @@
                     {#each theme.circles as circle (circle.event + circle.cy)}
                         {@const uniqueId = circle.event + circle.cy}
                         {@const isSplit = splitEventIds.has(uniqueId)}
-                        {@const isCenter = isSplit || Math.abs(circle.cx - svgWidth / 2) < 1}
+                        <!-- Past the reveal line a fully pulled dot is centered (or about
+                             to be: its segment flips a tick later). Deciding from the target
+                             keeps Jan's copy from mounting for that tick and vanishing again -->
+                        {@const isCenter =
+                            isSplit ||
+                            Math.abs(circle.cx - svgWidth / 2) < 1 ||
+                            (circle.cy <= tooltipRevealY &&
+                                Math.abs(circle.laneX + circle.pullDx - svgWidth / 2) < 1)}
                         <!-- A centered tooltip (queernection, centered pick, or collapsed
                              split event) has a dot on both sides; show it once, from Ashleé's -->
                         {#if !(isCenter && sideData.side === "jan") && !isFilteredOut(theme.themeName) && ((circle.cy <= tooltipRevealY && circle.cy >= tooltipKeepY) || hoveredEventName === circle.event)}
@@ -1548,14 +1668,21 @@
         left: 50%;
         transform: translateX(-50%);
         width: calc(100% - 3rem);
-        /* Mobile Safari: size to the largest viewport (toolbars hidden) and
-           overshoot the bottom, so no gap shows under or behind the browser
-           toolbars as they resize; the overshoot sits off screen */
-        height: calc(100vh + 6rem);
-        height: calc(100lvh + 6rem);
+        /* Mobile Safari: pinned to the visible viewport's bottom (like the
+           Your Events drawer) and overshooting it by 6rem, but never shorter
+           than the largest viewport (toolbars hidden). So the strips reach
+           the bottom edge whether the toolbar is expanded or collapsed, and
+           while it animates between the two; the overshoot sits off screen */
+        bottom: -6rem;
+        min-height: calc(100vh + 6rem);
+        min-height: calc(100lvh + 6rem);
         pointer-events: none;
         z-index: 5;
         overflow: hidden;
+    }
+
+    .curtain-container.gone {
+        visibility: hidden;
     }
 
     .curtain-strip {

@@ -3,7 +3,8 @@
     import { getContext, tick, onMount } from "svelte";
     import { fly } from "svelte/transition";
     const copy = getContext("copy");
-    import { isAudioMuted, audioUnlocked, colors } from "$runes/misc.svelte.js";
+    import { isAudioMuted, audioUnlocked, colors, setAudioPlaying } from "$runes/misc.svelte.js";
+    import { playClip, unlockAudio } from "$utils/clipPlayer.js";
     import VolumeOff from "$svg/icons/volume-off.svg";
     import Volume2 from "$svg/icons/volume-2.svg";
     import tilt from "$actions/tilt.js";
@@ -50,6 +51,7 @@
         if (withAudio) {
             const silent = new Audio();
             silent.play().catch(() => {});
+            unlockAudio(); // starts the Web Audio context the clip fades run through
         }
 
         isAudioMuted.value = !withAudio;
@@ -82,28 +84,20 @@
         const currentClip = copy.timelineInstructions[index]?.clip;
 
         if (isAudioActive && isWithinRange && currentClip) {
-            const audio = new Audio(`assets/audio/clips/${currentClip}.mp3`);
-            const playPromise = audio.play();
-
-            if (playPromise !== undefined) {
-                playPromise.catch((err) => {
-                    if (err.name !== 'AbortError') {
-                        console.warn("Audio playback error:", err);
-                    }
-                });
-            }
+            // Fades in, fades out at its end, and fades out when the step changes
+            const clip = playClip(`assets/audio/clips/${currentClip}.mp3`);
+            const onPlaying = () => setAudioPlaying("intro", true);
+            const onStopped = () => setAudioPlaying("intro", false);
+            clip.audio.addEventListener("playing", onPlaying);
+            clip.audio.addEventListener("pause", onStopped);
+            clip.audio.addEventListener("ended", onStopped);
+            clip.started.catch((err) => {
+                if (err.name !== "AbortError") console.warn("Audio playback error:", err);
+            });
             return () => {
-                if (playPromise !== undefined) {
-                    playPromise
-                        .then(() => {
-                            audio.pause();
-                            audio.currentTime = 0;
-                        })
-                        .catch(() => {});
-                } else {
-                    audio.pause();
-                    audio.currentTime = 0;
-                }
+                clip.audio.removeEventListener("playing", onPlaying);
+                setAudioPlaying("intro", false);
+                clip.stop();
             };
         }
     });
@@ -111,7 +105,7 @@
 
 {#each copy.timelineInstructions as step, i}
     {#if i === index}
-        <div id="step-{i}" class="step" transition:fly={{ y: 10, duration: 200 }}>
+        <div id="step-{i}" class="step" transition:fly={{ y: 50, duration: 500 }}>
             {#if index == 0}
                 <div class="wordmark">
                     <a href="https://pudding.cool" aria-label="The Pudding" target="_self">
@@ -469,7 +463,7 @@
             margin-bottom: 1rem;
         }
         .step {
-            max-width: 220px;
+            max-width: 230px;
         }
     }
 </style>

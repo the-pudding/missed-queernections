@@ -1,5 +1,5 @@
 <script>
-    import { addedEvents, userId, famous } from "$runes/misc.svelte.js";
+    import { addedEvents, userId, famous, isTouch } from "$runes/misc.svelte.js";
     import * as db from "$utils/database.js";
     import { fade } from "svelte/transition";
     import { onDestroy, untrack } from "svelte";
@@ -53,7 +53,10 @@
     // --- HOVER INTENT LOGIC ---
     let hoverTimeout = null;
 
+    // Touch screens get no tooltip hover: a tap would otherwise fire an
+    // emulated mouseenter and leave the tooltip stuck enlarged
     function handleMouseEnter() {
+        if (isTouch.current) return;
         clearTimeout(hoverTimeout);
         // Wait 120ms to confirm hover is intentional (not just scrolling past)
         hoverTimeout = setTimeout(() => {
@@ -62,6 +65,7 @@
     }
 
     function handleMouseLeave() {
+        if (isTouch.current) return;
         clearTimeout(hoverTimeout);
         onleave?.();
     }
@@ -86,7 +90,6 @@
 </script>
 
 <div
-    in:fade={{ duration: 250, delay: MOVE_MS }}
     out:fade={{ duration: 250 }}
     class="html-tooltip"
     class:side-jan={sideData.side === "jan"}
@@ -216,7 +219,18 @@
         transform: translate(-50%, 18px) !important;
     }
 
+    /* Fade in after the dot's move (MOVE_MS = 300ms). A CSS animation, not a
+       delayed Svelte in:fade: Svelte holds the delay with one animation and
+       starts the fade from that one's finish callback. Mobile Safari, busy
+       while scrolling, can paint a frame between the two at full opacity,
+       which shows as a flash. `backwards` holds opacity 0 through the delay. */
+    @keyframes tooltip-fade-in {
+        from { opacity: 0; }
+        to { opacity: 1; }
+    }
+
     .tooltip-content {
+        animation: tooltip-fade-in 250ms linear 300ms backwards;
         position: relative;
         background: var(--color-gray-900);
         padding: 0.5rem;
@@ -263,8 +277,10 @@
         background-color: var(--color-fg);
     }
 
-    .add-btn:hover {
-        transform: scale(1.15);
+    @media (hover: hover) {
+        .add-btn:hover {
+            transform: scale(1.15);
+        }
     }
 
     .add-btn svg line {

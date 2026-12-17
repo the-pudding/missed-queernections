@@ -1,7 +1,7 @@
 <script>
     import { base } from "$app/paths";
     import { getContext, untrack } from "svelte";
-	import { addedEvents, userId, longThemes, isAudioMuted, colors, famous } from "$runes/misc.svelte.js";
+	import { addedEvents, userId, longThemes, isAudioMuted, colors, famous, isTouch, setAudioPlaying } from "$runes/misc.svelte.js";
     import * as db from "$utils/database.js";
     import tilt from "$actions/tilt.js";
     import { ExternalLink } from "@lucide/svelte";
@@ -47,6 +47,11 @@
     let timestamps = $state([]);
     let audioElement = $state(null);
     let isPaused = $state(true);
+    // Drives the nav sound button's "playing" animation
+    $effect(() => {
+        setAudioPlaying("blowout", activeBlowoutId !== null && !isPaused);
+        return () => setAudioPlaying("blowout", false);
+    });
     const isAdded = $derived(
         blowoutData
             ? $addedEvents.includes(String(blowoutData.event ?? "").trim())
@@ -439,7 +444,9 @@
                         <button
                             class="mini-dot"
                             class:is-current={i === currentIndex}
-                            onclick={() => onNavigateTo(i)}
+                            class:no-nav={isTouch.current}
+                            onclick={isTouch.current ? undefined : () => onNavigateTo(i)}
+                            tabindex={isTouch.current ? -1 : undefined}
                             aria-label={pick.event}
                             style="background: {pick.color}; top: {pct}%"
                         ></button>
@@ -867,7 +874,7 @@
         right: calc(100%);
         top: 0;
         transform: translateY(-50%);
-        font-family: var(--sans);
+        font-family: var(--marsha);
         font-size: 0.6rem;
         font-weight: bold;
         text-transform: uppercase;
@@ -918,8 +925,16 @@
         z-index: 999;
     }
 
-    .mini-dot:hover {
-        transform: translate(-50%, -50%) scale(1.4);
+    @media (hover: hover) {
+        .mini-dot:hover {
+            transform: translate(-50%, -50%) scale(1.4);
+        }
+    }
+
+    /* Touch screens: the dots only show where you are; the arrows navigate */
+    .mini-dot.no-nav {
+        pointer-events: none;
+        cursor: default;
     }
 
     .mini-dot.is-current {
@@ -959,8 +974,16 @@
 
         .blowout-content {
             width: calc(100% - 4rem);
-            padding: 6rem 2.5rem 3rem 2.5rem;
+            padding: 5rem 2rem 3rem 2.5rem;
             margin: 0;
+        }
+
+        .img-wrapper {
+            margin-bottom: 2rem;
+        }
+
+        .img-wrapper figcaption {
+            margin-top: 0.5rem;
         }
 
         .button-group {
@@ -987,11 +1010,24 @@
             font-size: var(--24px);
         }
 
+        .date-theme-wrapper p {
+            font-size: var(--12px);
+            padding: 0.5rem 0.5rem 0.35rem 0.5rem;
+        }
+
         .add-btn {
             top: 16px;
             left: -2rem;
             width: 24px;
             height: 24px;
+        }
+
+        .graf {
+            font-size: var(--14px);
+        }
+
+        .close-button {
+            font-size: var(--14px);
         }
     }
 </style>

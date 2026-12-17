@@ -1,12 +1,14 @@
 <script>
 	// ------------------- IMPORTS -------------------
 	import { getContext } from "svelte";
+	import { fade } from "svelte/transition";
 	import keyData from "$data/categories.csv";
 	import * as d3 from "d3";
 	import { instructionStep, colors } from "$runes/misc.svelte.js";
 	import VolumeOff from "$svg/icons/volume-off.svg";
     import Volume2 from "$svg/icons/volume-2.svg";
-    import { isAudioMuted, audioUnlocked, activeCategory } from "$runes/misc.svelte.js";
+    import { isAudioMuted, audioUnlocked, activeCategory, isTouch, audioPlaying } from "$runes/misc.svelte.js";
+    import { unlockAudio } from "$utils/clipPlayer.js";
 
 	const copy = getContext("copy");
 
@@ -21,8 +23,18 @@
 		onYearSelect,
 		currentYear = null,
 		activeBlowoutId,
-		blowoutData
+		blowoutData,
+		// Steps 1–7: scroll progress through each, 0..1 (see NEWTimeline)
+		introProgress = []
 	} = $props();
+
+	// The intro progress bars take the key's spot; the key only shows from step 8
+	const showIntroProgress = $derived(index >= 1 && index <= 7 && activeBlowoutId === null);
+	const showKey = $derived(index >= 8 && activeBlowoutId === null);
+	const KEY_FADE_MS = 400;
+	const introStep = $derived(
+		introProgress.findLastIndex((p) => p > 0) + 1 || 1
+	);
 
 	const eventObject = $derived(
         copy?.expandedEvents?.find(item => item?.event === blowoutData?.event)
@@ -76,7 +88,29 @@
 		activeCategory.value = activeCategory.value === categoryShort ? null : categoryShort;
 	}
 
+	// Touch screens: tapping a key dot only shows its description (like hover
+	// on desktop); it never filters. Tap again or anywhere else to hide it.
+	function handleDotClick(i, categoryShort) {
+		if (isTouch.current) {
+			userHoveredIndex = userHoveredIndex === i ? null : i;
+		} else {
+			toggleCategory(categoryShort);
+		}
+	}
+
+	$effect(() => {
+		if (!isTouch.current || userHoveredIndex === null) return;
+		const close = (e) => {
+			if (!e.target.closest?.("#key .dot")) userHoveredIndex = null;
+		};
+		window.addEventListener("pointerdown", close);
+		return () => window.removeEventListener("pointerdown", close);
+	});
+
 	function toggleMute() {
+        // Turning sound on is a tap/click, so it can start the Web Audio
+        // context the clip fades need (e.g. after starting muted)
+        if (isAudioMuted.value) unlockAudio();
         isAudioMuted.value = !isAudioMuted.value;
     }
 
@@ -112,7 +146,11 @@
 	<p id="Ashleé-target-nameplate" class="name" class:nav-hidden={index < 2 || activeBlowoutId !== null} class:dimmed={index === 4}>Ashleé</p>
 	<div class="middle-wrapper" class:nav-hidden={index < 1}>
 		<div class="top-row">
-			<div class="select-wrapper" class:nav-hidden={index < 7 || activeBlowoutId !== null}>
+			<div
+				class="select-wrapper"
+				class:nav-hidden={index < 8 || activeBlowoutId !== null}
+				inert={index < 8 || activeBlowoutId !== null}
+			>
 				<label for="year-select">Jump to</label>
 				<select
 					bind:value={year}
@@ -130,7 +168,13 @@
 					class:black-lbl={activeBlowoutId}
 					style:--lbl-glow={blowoutData?.color}
 				>Sound</label>
-				<button onclick={toggleMute} class="btn-toggle" aria-label="Toggle audio">
+				<button
+					onclick={toggleMute}
+					class="btn-toggle"
+					class:is-playing={audioPlaying.value && !isAudioMuted.value}
+					style:--playing-glow={blowoutData?.color}
+					aria-label={audioPlaying.value && !isAudioMuted.value ? "Audio playing. Turn sound off" : "Toggle audio"}
+				>
 					{#if isAudioMuted.value}
 						{@html VolumeOff}
 						<span>Off</span>
@@ -141,7 +185,24 @@
 				</button>
 			</div>
 		</div>
-		<div id="key" class:nav-hidden={index < 7 || activeBlowoutId !== null}>
+		<!-- Bars and key share one spot and crossfade at step 7 → 8 -->
+		<div class="key-slot">
+			{#if showIntroProgress}
+			<div
+				transition:fade={{ duration: KEY_FADE_MS }}
+				class="intro-progress"
+				role="img"
+				aria-label="Intro, part {introStep} of {introProgress.length}"
+			>
+				{#each introProgress as p}
+					<div class="intro-bar">
+						<div class="intro-bar-fill" style="transform: scaleX({p})"></div>
+					</div>
+				{/each}
+			</div>
+		{/if}
+			{#if showKey}
+			<div id="key" transition:fade={{ duration: KEY_FADE_MS }}>
 			{#each keyData as category, i}
 				<div
 					class="category category-{category.categoryShort}"
@@ -153,25 +214,26 @@
 							class:is-active={activeCategory.value === category.categoryShort}
 							role="button"
 							tabindex="0"
-							aria-pressed={activeCategory.value === category.categoryShort}
-							aria-label="Show only {category.categoryLong}"
+							aria-pressed={isTouch.current ? undefined : activeCategory.value === category.categoryShort}
+							aria-expanded={isTouch.current ? userHoveredIndex === i : undefined}
+							aria-label={isTouch.current ? category.categoryLong : `Show only ${category.categoryLong}`}
 							style="background-color: {colors[i]}"
-							onclick={() => toggleCategory(category.categoryShort)}
+							onclick={() => handleDotClick(i, category.categoryShort)}
 							onkeydown={(e) => {
 								if (e.key === "Enter" || e.key === " ") {
 									e.preventDefault();
 									toggleCategory(category.categoryShort);
 								}
 							}}
-							onmouseenter={() => (userHoveredIndex = i)}
-							onmouseleave={() => (userHoveredIndex = null)}
+							onmouseenter={() => { if (!isTouch.current) userHoveredIndex = i; }}
+							onmouseleave={() => { if (!isTouch.current) userHoveredIndex = null; }}
 						></div>
 						<div
 							class="desc"
 							style="background-color: {colors[i]}"
 							class:visible={userHoveredIndex !== null
 								? i === userHoveredIndex
-								: i === animatedVisibleIndex || (i === 1 && instructionsIndex === 7)}
+								: i === animatedVisibleIndex || (i === 1 && instructionsIndex === 8)}
 						>
 							<p><span>{category.categoryLong}</span></p>
 							<p>{category.definition}</p>
@@ -179,6 +241,8 @@
 					</div>
 				</div>
 			{/each}
+			</div>
+			{/if}
 		</div>
 	</div>
 	<p id="Jan-target-nameplate" class="name" class:nav-hidden={index < 2 || activeBlowoutId !== null} class:dimmed={index === 3}>Jan</p>
@@ -262,7 +326,9 @@
 		display: flex;
 		flex-direction: row;
 		align-items: center;
-		gap: 2rem;
+		justify-content: center;
+		--row-gap: 2rem;
+		gap: var(--row-gap);
 		width: 100%;
 	}
 
@@ -301,6 +367,44 @@
 		gap: 0.5rem;
 	}
 
+	/* Something is playing: the icon's two sound waves fade in and out one
+	   after the other, and the button gets a faint glow (the blowout's color
+	   in a blowout). The icon comes from {@html}, hence :global. */
+	.btn-toggle {
+		transition: box-shadow 400ms ease;
+	}
+
+	.btn-toggle.is-playing {
+		box-shadow: 0 0 6px -2px rgba(255, 255, 255, 0.25);
+		box-shadow: 0 0 6px -2px
+			color-mix(in srgb, var(--playing-glow, #fff) 50%, transparent);
+	}
+
+	.btn-toggle.is-playing :global(svg path:nth-of-type(2)) {
+		animation: sound-wave 1.2s ease-in-out infinite;
+	}
+
+	.btn-toggle.is-playing :global(svg path:nth-of-type(3)) {
+		animation: sound-wave 1.2s ease-in-out 0.3s infinite;
+	}
+
+	@keyframes sound-wave {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.15;
+		}
+	}
+
+	/* Reduced motion: no animated waves; the glow stays */
+	@media (prefers-reduced-motion: reduce) {
+		.btn-toggle.is-playing :global(svg path) {
+			animation: none;
+		}
+	}
+
 	.select-wrapper {
 		display: flex;
 		flex-direction: row;
@@ -308,8 +412,23 @@
 		gap: 0.5rem;
 	}
 
+	/* Hidden before step 8 and in blowouts. Collapses (width and the row gap)
+	   and fades instead of display: none, so the sound button slides over
+	   and "Jump to" fades in, rather than everything jumping at step 8 */
+	.select-wrapper {
+		max-width: 14rem;
+		overflow: hidden;
+		white-space: nowrap;
+		transition:
+			max-width 400ms ease,
+			margin-right 400ms ease,
+			opacity 400ms ease;
+	}
+
 	.select-wrapper.nav-hidden {
-		display: none;
+		max-width: 0;
+		margin-right: calc(-1 * var(--row-gap));
+		opacity: 0;
 	}
 
 	select {
@@ -354,15 +473,67 @@
 	}
 
 	#key {
-		width: 80%;
+		/* .key-slot's width, or the dots' minimum if that's wider; any
+		   overflow is split evenly on both sides so the key stays centered
+		   and the slot (and everything around it) never resizes */
+		width: max(100%, var(--key-min-width));
+		margin-inline: min(0px, calc((100% - var(--key-min-width)) / 2));
 		display: flex;
 		flex-direction: row;
 		justify-content: space-between;
-		margin: 0 auto;
 	}
 
-	#key.nav-hidden {
-		display: none;
+	/* The intro bars and the key stack in one grid cell, so during the
+	   crossfade they overlap instead of pushing each other down */
+	.key-slot {
+		/* One fixed width for the bars and the key alike. If either sized
+		   itself from the nav's middle column, the column (and with it the
+		   nameplates) would resize when the bars leave, and the key would
+		   snap inward after fading in. */
+		width: min(12rem, 60vw);
+		/* The key's dots need this much room (7 dots); see #key below */
+		--key-min-width: 14rem;
+		display: grid;
+		/* Track locked to the slot's width: an auto track would grow to fit
+		   the key while it's shown and shrink back when it leaves, snapping
+		   the bars narrower on the way from step 8 back to 7 */
+		grid-template-columns: minmax(0, 1fr);
+		justify-items: center;
+	}
+
+	.key-slot > :global(*) {
+		grid-area: 1 / 1;
+	}
+
+	/* Intro steps 1–7: one bar per step, filling as you scroll through it.
+	   In the key's spot, centered on its dots' row, until the key shows at
+	   step 8. A fixed width: during the intro the nav's middle column holds
+	   only the sound button, so a percentage would make the bars tiny. */
+	.intro-progress {
+		width: 100%; /* of .key-slot */
+		height: 2rem;
+		margin: 0 auto;
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		gap: 0.375rem;
+		pointer-events: none;
+	}
+
+	.intro-bar {
+		flex: 1;
+		height: 4px;
+		border-radius: 2px;
+		background-color: var(--color-gray-800);
+		overflow: hidden;
+	}
+
+	.intro-bar-fill {
+		width: 100%;
+		height: 100%;
+		background-color: var(--color-fg);
+		transform-origin: left center;
+		transition: transform 100ms linear;
 	}
 
 	.category {
@@ -390,8 +561,10 @@
 		transition: all 0.25s linear;
 	}
 
-	.dot:hover {
-		transform: scale(1.1);
+	@media (hover: hover) {
+		.dot:hover {
+			transform: scale(1.1);
+		}
 	}
 
 	/* Selected category: bigger dot. (Rings or shadows would get melted by
@@ -476,8 +649,8 @@
 			margin: 0.5rem 0;
 		}
 
-		#key {
-			width: 100%;
+		.key-slot {
+			--key-min-width: 12.25rem; /* 7 dots at 1.75rem */
 		}
 
 		.dot {
@@ -494,7 +667,7 @@
 		}
 
 		.top-row {
-			gap: 1rem;
+			--row-gap: 1rem;
 		}
 
 		.select-wrapper, .btn-wrapper {

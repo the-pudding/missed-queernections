@@ -84,8 +84,8 @@
 
 <div
     class="events-wrapper"
-    class:wiggle={index == 8 && !hasClickedToggle}
-    style="transform: translateY({(index < 8 && !atEnd && !blowoutOpen)
+    class:wiggle={index == 9 && !hasClickedToggle}
+    style="transform: translateY({(index < 9 && !atEnd && !blowoutOpen)
         ? '200%'
         : listVisible
             ? 0
@@ -232,10 +232,15 @@
             radial-gradient(at 85% 85%, #7CD67C 0px, transparent 50%);
         font-family: var(--sans);
         position: fixed;
-        top: 0;
+        /* Anchored to the bottom and sized to the visible viewport (dvh), so
+           the closed drawer's tab sits just above mobile Safari's toolbar
+           whether it's expanded or collapsed. With top: 0 and 100vh (the
+           collapsed-toolbar height) the tab hid under the expanded toolbar. */
+        bottom: 0;
         right: 0;
         width: 100%;
         height: 100vh;
+        height: 100dvh;
         color: var(--color-bg);
         background-color: var(--color-fg);
         background-image: var(--mesh-gradient);
@@ -550,12 +555,26 @@
 
     @media(max-width: 760px) {
         .scroll-container {
-            padding: 4rem 1.25rem 3rem;
+            padding: 5rem 1.25rem 3rem;
             gap: 1.75rem;
         }
 
         .show-toggle {
-            width: 12rem;
+            width: 11rem;
+            height: 3rem;
+        }
+
+        .show-toggle.list-visible {
+            padding: 4px 0 0 0;
+        }
+
+        .show-toggle p {
+            font-size: var(--12px);
+        }
+
+        :global(.show-toggle svg) {
+            width: 1.5rem;
+            height: 1.5rem;
         }
 
         .closing-text p {

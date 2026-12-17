@@ -1,4 +1,5 @@
 import { writable, derived } from 'svelte/store';
+import { MediaQuery, SvelteSet } from 'svelte/reactivity';
 import janData from "$data/jan.csv";
 import ashleeData from "$data/ashlee.csv";
 
@@ -84,3 +85,20 @@ export const isAudioMuted = $state({ value: false });
 export const audioUnlocked = $state({ value: false });
 // Category (theme) picked in the nav key; null shows every category
 export const activeCategory = $state({ value: null });
+
+// Which audio sources are playing right now ("intro", "timeline", "blowout").
+// The nav's sound button animates while any is. Each source sets its own
+// entry on start and clears it on end, pause or stop.
+const playingSources = new SvelteSet();
+export const audioPlaying = {
+    get value() {
+        return playingSources.size > 0;
+    }
+};
+export function setAudioPlaying(source, on) {
+    if (on) playingSources.add(source);
+    else playingSources.delete(source);
+}
+
+// Touch screens (no real hover). Reactive: read isTouch.current
+export const isTouch = new MediaQuery("(hover: none)", false);
