@@ -2,6 +2,9 @@
     // ─── IMPORTS ──────────────────────────────────────────────────────────────
     import { base } from "$app/paths";
     import * as d3 from "d3";
+    import { untrack } from "svelte";
+    import { SvelteMap } from "svelte/reactivity";
+    import { MOVE_MS } from "$utils/tween.svelte.js";
     import combinedData from "$data/combined.csv";
     import copy from "$data/copy.json";
     import {
@@ -594,13 +597,15 @@
         const keys = new Set();
         for (const sideData of baseData) {
             for (const theme of sideData.themesData) {
+                // Only pulled points ever move, and they always have a
+                // segmentKey; triggerY keys of in-lane points changed nothing
                 for (const point of theme.pathPoints) {
-                    const key = point.segmentKey ?? point.triggerY;
-                    if (key != null) keys.add(key);
+                    if (point.combinedPull > 0 && point.segmentKey != null)
+                        keys.add(point.segmentKey);
                 }
             }
         }
-        return keys;
+        return [...keys];
     })();
 
     let activeSegmentKeys = $state(new Set());
@@ -608,21 +613,95 @@
     $effect(() => {
         const midpointThreshold = timelineScroll + windowHeight * 0.5;
 
-        let changed = false;
-        const next = new Set(activeSegmentKeys);
+        const current = activeSegmentKeys;
 
+        // Keys above (at or before) the threshold should be active, the rest not.
+        // Only build a new Set (and re-render) when something flips.
+        let next = null;
         for (const key of allActivationKeys) {
-            if (!next.has(key) && key <= midpointThreshold) {
-                next.add(key);
-                changed = true;
-            } else if (next.has(key) && key > midpointThreshold) {
-                next.delete(key);
-                changed = true;
+            const shouldBeActive = key <= midpointThreshold;
+            if (shouldBeActive !== current.has(key)) {
+                next ??= new Set(current);
+                if (shouldBeActive) next.add(key);
+                else next.delete(key);
             }
         }
 
-        if (changed) activeSegmentKeys = next;
+        if (next) activeSegmentKeys = next;
     });
+
+    // ─── SEGMENT PROGRESS (shared animation) ─────────────────────────────────
+    // One 0→1 tween per segment key, driven by a single rAF loop. A segment's
+    // line pieces and its dots all read their position from this same value,
+    // so they can't drift apart (separate per-element tweens could start a
+    // frame or two apart and the dots visibly trailed their line).
+    // Same timing as before: MOVE_MS, ease-out-quad.
+    const segmentProgress = new SvelteMap(); // key -> on-screen progress 0..1
+    // key -> whether the segment is pulled in (its target). Per-key reactive,
+    // so a dot's target x only re-evaluates when its own segment flips, not
+    // whenever any segment does (see renderedData's cx getter)
+    const segmentOn = new SvelteMap();
+    const segmentTweens = new Map(); // key -> { from, to, start }
+    let progressRaf = null;
+    let progressReady = false;
+
+    function stepProgress(now) {
+        for (const [key, tw] of segmentTweens) {
+            const t = Math.max(0, Math.min(1, (now - tw.start) / MOVE_MS));
+            segmentProgress.set(
+                key,
+                t < 1 ? tw.from + (tw.to - tw.from) * d3.easeQuadOut(t) : tw.to
+            );
+            if (t >= 1) segmentTweens.delete(key);
+        }
+        progressRaf = segmentTweens.size ? requestAnimationFrame(stepProgress) : null;
+    }
+
+    $effect(() => {
+        const active = activeSegmentKeys;
+        untrack(() => {
+            // First run (page load, possibly mid-story): jump, don't animate.
+            // Every key gets an entry so reads are per key from the start.
+            if (!progressReady) {
+                for (const key of allActivationKeys) {
+                    segmentProgress.set(key, active.has(key) ? 1 : 0);
+                    segmentOn.set(key, active.has(key));
+                }
+                progressReady = true;
+                return;
+            }
+            const start = performance.now();
+            for (const key of allActivationKeys) {
+                const target = active.has(key) ? 1 : 0;
+                if (segmentOn.get(key) !== (target === 1)) segmentOn.set(key, target === 1);
+                const running = segmentTweens.get(key);
+                const current = segmentProgress.get(key) ?? 0;
+                if ((running ? running.to : current) === target) continue;
+                // Start from what's on screen, so interrupted moves stay smooth
+                segmentTweens.set(key, { from: current, to: target, start });
+            }
+            if (segmentTweens.size && progressRaf === null)
+                progressRaf = requestAnimationFrame(stepProgress);
+        });
+    });
+
+    $effect(() => () => {
+        if (progressRaf !== null) cancelAnimationFrame(progressRaf);
+    });
+
+    function progressOf(key) {
+        return key == null ? 0 : (segmentProgress.get(key) ?? 0);
+    }
+
+    // A segment piece's `d` at progress a: x = lane + pull offset * a
+    function pieceD(seg, a) {
+        let d = "";
+        for (let i = 0; i < seg.dx.length; i++) {
+            const x = Math.round((seg.laneX + seg.dx[i] * a) * 100) / 100;
+            d += (i ? "L" : "M") + x + "," + seg.ys[i];
+        }
+        return d;
+    }
 
     // ─── INSTRUCTIONS STATE ───────────────────────────────────────────────────
     // The active step is worked out from the scroll position on every scroll,
@@ -765,9 +844,24 @@
         return clamped.toString();
     });
 
+    // ─── NEAR-VIEWPORT CHECK ──────────────────────────────────────────────────
+    // For things that should only animate near the screen (pick rings).
+    // A centered pick has a dot on each side, drawn on top of each other;
+    // only Ashleé's animates its rings, so they aren't painted twice.
+    // Scroll is rounded to 100px steps so this doesn't re-run every scroll event.
+    const NEAR_VIEW_SCREENS = 1; // margin above and below the viewport, in screens
+    const viewStep = $derived(Math.round(timelineScroll / 100) * 100);
+    function isNearView(cy) {
+        const margin = windowHeight * NEAR_VIEW_SCREENS;
+        return cy >= viewStep - margin && cy <= viewStep + windowHeight + margin;
+    }
+
     // ─── DERIVED RENDER DATA ──────────────────────────────────────────────────
+    // Rebuilt only when the width changes. A dot's target x (cx) is a getter
+    // that reads its own segment's on/off state, so when a segment flips only
+    // the dots and tooltips on that segment update, instead of rebuilding all
+    // ~370 dots and re-rendering every dot and tooltip.
     const renderedData = $derived.by(() => {
-        const active = activeSegmentKeys;
         const sw = svgWidth;
 
         const laneSpacing = pathStrokeWidth * 1.67;
@@ -785,20 +879,16 @@
                         (sideIndex === 0 ? edgeOffset : sw - edgeOffset) +
                         themeIndex * laneSpacing * direction;
 
+                    // Only pulled points ever leave the lane; their key is segmentKey
                     function getX(d) {
-                        const activationY = d.segmentKey ?? d.triggerY;
-                        const p = active.has(activationY) ? d.combinedPull : 0;
-                        return laneX + (centerX - laneX) * p;
+                        const on = d.combinedPull > 0 && segmentOn.get(d.segmentKey);
+                        return laneX + (centerX - laneX) * (on ? d.combinedPull : 0);
                     }
 
-                    const pathD = d3
-                        .line()
-                        .x((d) => getX(d))
-                        .y((d) => yScale(d.parsedDate))
-                        .curve(d3.curveLinear)(theme.pathPoints);
-
                     const circles = theme.circlePoints.map((day) => ({
-                        cx: getX(day),
+                        get cx() {
+                            return getX(day);
+                        },
                         cy: yScale(day.parsedDate),
                         event: day.event,
                         date: day.date,
@@ -807,18 +897,88 @@
                         activationKey: day.segmentKey ?? day.triggerY,
                         isPick: day.isPick,
                         pickLetter: day.pickLetter,
-                        isCenterMatch: day.isCenterMatch
+                        isCenterMatch: day.isCenterMatch,
+                        // For the on-screen position: lane + pullDx * progress(pullKey)
+                        laneX,
+                        pullDx: (centerX - laneX) * (day.combinedPull ?? 0),
+                        pullKey: day.combinedPull > 0 ? day.segmentKey : null
                     }));
 
                     // Straight continuation from the path's last point down through the Outro
                     const last = theme.pathPoints[theme.pathPoints.length - 1];
-                    const extensionD = last
-                        ? `M${getX(last)},${yScale(last.parsedDate)}V${totalHeight}`
-                        : null;
 
-                    return { ...theme, themeColor, pathD, extensionD, circles };
+                    return {
+                        ...theme,
+                        themeColor,
+                        circles,
+                        // Getter: depends on the last point's segment and the
+                        // Outro height without rebuilding everything
+                        get extensionD() {
+                            return last
+                                ? `M${getX(last)},${yScale(last.parsedDate)}V${totalHeight}`
+                                : null;
+                        }
+                    };
                 })
             };
+        });
+    });
+
+    // ─── PATH PIECES ──────────────────────────────────────────────────────────
+    // Each theme's line is split into pieces so only what moves gets animated:
+    // one static path for every stretch that stays in its lane, plus one small
+    // path per pull segment with its shape precomputed in both states (in its
+    // lane / pulled in). Activating a segment just swaps that piece's `d`,
+    // instead of rebuilding and tweening a 40-year path every frame.
+    // Depends on width only, not on scroll/activation.
+    const pathPieces = $derived.by(() => {
+        const sw = svgWidth;
+        const centerX = sw / 2;
+        const laneSpacing = pathStrokeWidth * 1.67;
+        const edgeOffset = pathStrokeWidth / 2;
+
+        return baseData.map((sideData, sideIndex) => {
+            const direction = sideIndex === 0 ? 1 : -1;
+            return sideData.themesData.map((theme, themeIndex) => {
+                const laneX =
+                    (sideIndex === 0 ? edgeOffset : sw - edgeOffset) +
+                    themeIndex * laneSpacing * direction;
+                // Only points with a pull ever leave the lane
+                const keyOf = (p) => (p.combinedPull > 0 ? p.segmentKey : null);
+
+                // Split the polyline's edges into runs; an edge belongs to the
+                // segment of whichever end is pulled, so pieces share endpoints
+                const pieces = [];
+                const pts = theme.pathPoints;
+                for (let i = 1; i < pts.length; i++) {
+                    const k = keyOf(pts[i]) ?? keyOf(pts[i - 1]);
+                    const cur = pieces[pieces.length - 1];
+                    if (cur && cur.key === k) cur.points.push(pts[i]);
+                    else pieces.push({ key: k, points: [pts[i - 1], pts[i]] });
+                }
+
+                const line = (on) =>
+                    d3
+                        .line()
+                        .x((d) => laneX + (centerX - laneX) * (on ? d.combinedPull : 0))
+                        .y((d) => yScale(d.parsedDate));
+
+                const staticD = pieces
+                    .filter((p) => p.key == null)
+                    .map((p) => line(false)(p.points))
+                    .join("");
+                // Moving pieces: the shape at any progress is drawn by pieceD()
+                const segments = pieces
+                    .filter((p) => p.key != null)
+                    .map((p, i) => ({
+                        id: `${p.key}-${i}`,
+                        key: p.key,
+                        laneX,
+                        dx: p.points.map((d) => (centerX - laneX) * d.combinedPull),
+                        ys: p.points.map((d) => Math.round(yScale(d.parsedDate) * 100) / 100)
+                    }));
+                return { staticD, segments };
+            });
         });
     });
 
@@ -830,6 +990,47 @@
     const CENTER_DOT_RADIUS = 14; // center/pick dot radius in Side.Circle
     const CENTER_TOOLTIP_OFFSET = 18; // dot radius + 4px; matches .is-center translates in Tooltip
     let tooltipHeights = $state({}); // uniqueId -> measured height (px)
+    let tooltipWidths = $state({}); // uniqueId -> measured width (px)
+    // Tooltips more than this many screens above the viewport are unmounted,
+    // so the page doesn't keep hundreds of them alive; they remount (and
+    // re-fade in) off screen as you scroll back up. Layout still uses their
+    // remembered heights, so nothing shifts.
+    const TOOLTIP_KEEP_SCREENS = 1.5;
+    // The tooltip show/hide window, in 16px steps: every tooltip's visibility
+    // check re-runs only when a bound moves a step, not on every scroll event.
+    // Tooltips reveal once their dot is 70% of the way down the screen.
+    const TOOLTIP_SCROLL_STEP = 16;
+    const tooltipRevealY = $derived(
+        Math.round((timelineScroll + windowHeight * 0.7) / TOOLTIP_SCROLL_STEP) * TOOLTIP_SCROLL_STEP
+    );
+    const tooltipKeepY = $derived(
+        Math.round((timelineScroll - windowHeight * TOOLTIP_KEEP_SCREENS) / TOOLTIP_SCROLL_STEP) *
+            TOOLTIP_SCROLL_STEP
+    );
+
+    // Side tooltips extend from their dot toward the far edge (Jan's to the
+    // left, Ashleé's to the right). Cap their width at the room left before the
+    // timeline's edge so long text wraps instead of running off a narrow screen.
+    const TOOLTIP_MAX_WIDTH = 300; // matches .html-tooltip max-width
+    const SIDE_TOOLTIP_OFFSET = 14; // dot to tooltip; matches .side-* translates in Tooltip
+    const SIDE_TOOLTIP_MIN_WIDTH = 120; // never squeeze narrower than this
+    function sideTooltipMaxWidth(side, cx) {
+        const room =
+            side === "jan" ? cx - SIDE_TOOLTIP_OFFSET : svgWidth - cx - SIDE_TOOLTIP_OFFSET;
+        if (room >= TOOLTIP_MAX_WIDTH) return null; // fits already: no cap
+        return Math.max(SIDE_TOOLTIP_MIN_WIDTH, Math.floor(room));
+    }
+
+    function estimateTooltipWidth(circle, maxWidth) {
+        // ~6.5px per character at 12px, plus padding + border; the date is
+        // bold uppercase, so wider per character
+        const chars = Math.max(
+            String(circle.date ?? "").length * 1.3,
+            String(circle.event ?? "").length,
+            String(circle.eventSecondary ?? "").length
+        );
+        return Math.min(maxWidth, chars * 6.5 + 20);
+    }
 
     function estimateTooltipHeight(circle) {
         // padding + border + one ~18px line each for date, event, secondary
@@ -839,24 +1040,106 @@
     // Center tooltips must never cover a dot. Going top to bottom, each one sits
     // directly above its own dot if that spot is free; otherwise directly
     // below it (pushed down only as far as the tooltip/dot above requires).
-    // "Free" means clear of every tooltip and dot already placed above it.
+    // "Free" means clear of every tooltip and dot already placed above it, and
+    // of the core of every queernection dot anywhere (collapsed split events
+    // have no dot of their own at the center, so they could otherwise land
+    // on a later queernection's dot). A tooltip may cover a dot's edge only.
+    const CENTER_DOT_MAX_COVER = 8; // px of a center dot's 28px a tooltip may cover
     function layoutCenterTooltips(items, offsets) {
         const OFF = CENTER_TOOLTIP_OFFSET;
+        const R = CENTER_DOT_RADIUS;
+        const M = CENTER_DOT_MAX_COVER;
         items.sort((a, b) => a.cy - b.cy);
+        // Forbidden vertical bands: each center dot minus the coverable edge
+        const dotBands = items
+            .filter((it) => it.hasDot)
+            .map((it) => [it.cy - R + M, it.cy + R - M]);
+        const hitBand = (top, h) =>
+            dotBands.find(([b0, b1]) => top < b1 && top + h > b0);
 
         let floor = -Infinity; // lowest occupied y so far (tooltip or dot)
         for (const it of items) {
             const aboveTop = it.cy - OFF - it.h;
-            if (aboveTop >= floor + TOOLTIP_GAP) {
+            if (aboveTop >= floor + TOOLTIP_GAP && !hitBand(aboveTop, it.h)) {
                 offsets[it.id] = { dy: 0, below: false };
-                floor = it.cy + CENTER_DOT_RADIUS;
+                floor = it.hasDot ? it.cy + R : it.cy - OFF;
             } else {
-                const top = Math.max(it.cy + OFF, floor + TOOLTIP_GAP);
+                let top = Math.max(it.cy + OFF, floor + TOOLTIP_GAP);
+                // Slide down past any dot it would cover
+                let band;
+                while ((band = hitBand(top, it.h))) top = band[1];
                 offsets[it.id] = { dy: top - (it.cy + OFF), below: true };
                 floor = top + it.h;
             }
         }
     }
+
+    // Center tooltips (and center dots) take precedence: a side tooltip that would overlap one
+    // moves just above or just below it, whichever is nearer its dot. Later
+    // tooltips on that side only shift if that move now collides with them,
+    // so the drift stays local. `items` are one side's, with `top` already set.
+    const CENTER_CLEARANCE = 4; // px between a side tooltip and a center one
+    function avoidCenterTooltips(items, boxes) {
+        const C = CENTER_CLEARANCE;
+        const hit = (it, top) =>
+            boxes.find(
+                (b) =>
+                    it.x0 < b.x1 &&
+                    b.x0 < it.x1 &&
+                    top < b.bottom + (b.clear ?? C) &&
+                    b.top - (b.clear ?? C) < top + it.h
+            );
+        items.sort((a, b) => a.top - b.top);
+        let floor = -Infinity; // bottom of the previous tooltip on this side
+        for (const it of items) {
+            let top = Math.max(it.top, floor + TOOLTIP_GAP);
+            const ideal = it.target - it.h / 2; // centered on its dot
+            let b = hit(it, top);
+            if (b) {
+                // Above the center tooltip, if that's nearer its dot and free
+                const above = b.top - (b.clear ?? C) - it.h;
+                const below = b.bottom + (b.clear ?? C);
+                const aboveOk =
+                    above >= floor + TOOLTIP_GAP && !hit(it, above);
+                top =
+                    aboveOk && Math.abs(above - ideal) <= Math.abs(below - ideal)
+                        ? above
+                        : below;
+                // Going down: keep clearing any center tooltips in the way
+                while ((b = hit(it, top))) top = b.bottom + (b.clear ?? C);
+            }
+            it.top = top;
+            floor = top + it.h;
+        }
+    }
+
+    // ─── SPLIT EVENTS ON SMALL SCREENS ───────────────────────────────────────
+    // An event tagged with a different theme for Jan and Ashleé has a dot on
+    // each side, with the same tooltip twice. On narrow screens those two
+    // tooltips reach past the middle into each other, so they collapse into a
+    // single tooltip centered between the dots, laid out like a queernection's.
+    const SPLIT_COLLAPSE_MAX_WIDTH = 600; // svg width (px) at or below which to collapse
+    const collapseSplitTooltips = $derived(svgWidth > 0 && svgWidth <= SPLIT_COLLAPSE_MAX_WIDTH);
+
+    // uniqueIds of events with a visible, non-center dot on both sides
+    const splitEventIds = $derived.by(() => {
+        const ids = new Set();
+        if (!collapseSplitTooltips) return ids;
+        const sidesById = new Map();
+        for (const sideData of renderedData) {
+            for (const theme of sideData.themesData) {
+                if (isFilteredOut(theme.themeName)) continue;
+                for (const circle of theme.circles) {
+                    if (circle.isCenterMatch) continue;
+                    const id = circle.event + circle.cy;
+                    if (!sidesById.has(id)) sidesById.set(id, new Set());
+                    sidesById.get(id).add(sideData.side);
+                }
+            }
+        }
+        for (const [id, sides] of sidesById) if (sides.size > 1) ids.add(id);
+        return ids;
+    });
 
     const tooltipOffsets = $derived.by(() => {
         const groups = new Map();
@@ -869,25 +1152,61 @@
                 if (isFilteredOut(theme.themeName)) continue;
                 for (const circle of theme.circles) {
                     const id = circle.event + circle.cy;
-                    const isCenter = Math.abs(circle.cx - svgWidth / 2) < 1;
+                    // Collapsed split events are laid out as center tooltips
+                    const isCenter =
+                        Math.abs(circle.cx - svgWidth / 2) < 1 || splitEventIds.has(id);
                     const h = tooltipHeights[id] ?? estimateTooltipHeight(circle);
                     if (isCenter) {
                         if (!seenCenter.has(id)) {
                             seenCenter.add(id);
-                            centerItems.push({ id, h, cy: circle.cy });
+                            // Collapsed split events have no dot at the center
+                            const w = tooltipWidths[id] ?? estimateTooltipWidth(circle, TOOLTIP_MAX_WIDTH);
+                            centerItems.push({ id, h, w, cy: circle.cy, hasDot: !splitEventIds.has(id) });
                         }
                         continue;
                     }
                     // Side tooltips are vertically centered on their dot
                     const key = sideData.side;
+                    const maxW = sideTooltipMaxWidth(key, circle.cx) ?? TOOLTIP_MAX_WIDTH;
+                    const w = Math.min(maxW, tooltipWidths[id] ?? estimateTooltipWidth(circle, maxW));
+                    // Horizontal extent: Jan's sit left of the dot, Ashleé's right
+                    const x0 =
+                        key === "jan"
+                            ? circle.cx - SIDE_TOOLTIP_OFFSET - w
+                            : circle.cx + SIDE_TOOLTIP_OFFSET;
                     if (!groups.has(key)) groups.set(key, []);
-                    groups.get(key).push({ id, h, target: circle.cy });
+                    groups.get(key).push({ id, h, target: circle.cy, x0, x1: x0 + w });
                 }
             }
         }
 
         const offsets = {};
         layoutCenterTooltips(centerItems, offsets);
+
+        // Placed center tooltips, as boxes the side tooltips must stay clear of
+        const mid = svgWidth / 2;
+        const centerBoxes = centerItems.map((it) => {
+            const o = offsets[it.id];
+            const top = o.below
+                ? it.cy + CENTER_TOOLTIP_OFFSET + o.dy
+                : it.cy - CENTER_TOOLTIP_OFFSET - it.h;
+            return { top, bottom: top + it.h, x0: mid - it.w / 2, x1: mid + it.w / 2 };
+        });
+        // Center dots (queernections, centered picks) are obstacles too: a side
+        // tooltip may cover a dot's edge but not its middle. Each box is the
+        // dot minus the coverable edge, with no extra clearance.
+        const R = CENTER_DOT_RADIUS;
+        const M = CENTER_DOT_MAX_COVER;
+        for (const it of centerItems) {
+            if (!it.hasDot) continue;
+            centerBoxes.push({
+                top: it.cy - R + M,
+                bottom: it.cy + R - M,
+                x0: mid - R + M,
+                x1: mid + R - M,
+                clear: 0
+            });
+        }
         for (const items of groups.values()) {
             items.sort((a, b) => a.target - b.target);
             const blocks = [];
@@ -913,9 +1232,13 @@
             for (const block of blocks) {
                 let y = block.top;
                 for (const it of block.items) {
-                    offsets[it.id] = { dy: y + it.h / 2 - it.target, below: false };
+                    it.top = y;
                     y += it.h + TOOLTIP_GAP;
                 }
+            }
+            avoidCenterTooltips(items, centerBoxes);
+            for (const it of items) {
+                offsets[it.id] = { dy: it.top + it.h / 2 - it.target, below: false };
             }
         }
         return offsets;
@@ -995,18 +1318,24 @@
                 {#each sideData.themesData as theme}
                     {#each theme.circles as circle (circle.event + circle.cy)}
                         {@const uniqueId = circle.event + circle.cy}
-                        {@const isCenter = Math.abs(circle.cx - svgWidth / 2) < 1}
-                        {#if !isFilteredOut(theme.themeName) && (circle.cy <= timelineScroll + windowHeight * 0.7 || hoveredEventName === circle.event)}
+                        {@const isSplit = splitEventIds.has(uniqueId)}
+                        {@const isCenter = isSplit || Math.abs(circle.cx - svgWidth / 2) < 1}
+                        <!-- A centered tooltip (queernection, centered pick, or collapsed
+                             split event) has a dot on both sides; show it once, from Ashleé's -->
+                        {#if !(isCenter && sideData.side === "jan") && !isFilteredOut(theme.themeName) && ((circle.cy <= tooltipRevealY && circle.cy >= tooltipKeepY) || hoveredEventName === circle.event)}
                             <Tooltip
-                                {circle}
+                                circle={isSplit ? { ...circle, cx: svgWidth / 2 } : circle}
+                                dotCx={circle.cx}
+                                maxWidth={isCenter ? null : sideTooltipMaxWidth(sideData.side, circle.cx)}
                                 {sideData}
                                 fill={theme.themeColor}
                                 {isCenter}
                                 {uniqueId}
                                 dy={tooltipOffsets[uniqueId]?.dy ?? 0}
                                 below={tooltipOffsets[uniqueId]?.below ?? false}
-                                onmeasure={(h) => {
+                                onmeasure={(h, w) => {
                                     if (tooltipHeights[uniqueId] !== h) tooltipHeights[uniqueId] = h;
+                                    if (w && tooltipWidths[uniqueId] !== w) tooltipWidths[uniqueId] = w;
                                 }}
                                 {hoveredId}
                                 {hoveredEventName}
@@ -1053,24 +1382,39 @@
                     {/each}
                 </g>
 
-                {#each renderedData as sideData}
+                {#each renderedData as sideData, sideIndex}
                     <g class="side-{sideData.side}" class:dimmed={(sideData.side === "ashleé" && currentInstructionIndex == 4) || (sideData.side === "jan" && currentInstructionIndex == 3)}>
                         <!-- Paths rendered first (behind circles) -->
                         {#each sideData.themesData as theme, themeIndex (theme.themeName)}
                             {#if themeIndex !== -1}
-                                <g class="paths-{sideData.side}-{theme.themeName}">
-                                    <Path
-                                        d={theme.pathD}
+                                {@const pieces = pathPieces[sideIndex][themeIndex]}
+                                <!-- Dimmed on the group, not per piece, so the
+                                     pieces' overlapping round caps don't show -->
+                                <g
+                                    class="paths-{sideData.side}-{theme.themeName}"
+                                    style="opacity: {isThemeDimmed(theme.themeName) ? 0.1 : 1}; transition: opacity 400ms ease;"
+                                >
+                                    <!-- Stretches that always stay in the lane: never animate -->
+                                    <path
+                                        class="static-path"
+                                        d={pieces.staticD}
                                         stroke={theme.themeColor}
-                                        {pathStrokeWidth}
-                                        isDimmed={isThemeDimmed(theme.themeName)}
+                                        stroke-width={pathStrokeWidth}
                                     />
+                                    <!-- Pull segments: only these move when activated -->
+                                    {#each pieces.segments as seg (seg.id)}
+                                        <path
+                                            class="static-path"
+                                            d={pieceD(seg, progressOf(seg.key))}
+                                            stroke={theme.themeColor}
+                                            stroke-width={pathStrokeWidth}
+                                        />
+                                    {/each}
                                     {#if theme.extensionD && outroHeight > 0}
                                         <Path
                                             d={theme.extensionD}
                                             stroke="url(#outro-fade-{themeIndex})"
                                             {pathStrokeWidth}
-                                            isDimmed={isThemeDimmed(theme.themeName)}
                                         />
                                     {/if}
                                 </g>
@@ -1086,11 +1430,13 @@
                                             {circle}
                                             fill={theme.themeColor}
                                             centerX={svgWidth / 2}
+                                            progress={progressOf(circle.pullKey)}
                                             {hoveredEventName}
                                             isDimmed={isThemeDimmed(theme.themeName)}
                                             isFilteredOut={isFilteredOut(theme.themeName)}
                                             isPick={circle.isPick}
                                             pickLetter={circle.pickLetter}
+                                            nearView={circle.isPick && isNearView(circle.cy) && !(circle.isCenterMatch && sideData.side === "jan")}
                                             isPlayingAudio={currentPlayingAudioCircleId === (circle.event + circle.cy)}
                                             onclick={circle.isPick ? () => handlePickClick(circle, theme.themeColor) : undefined}
                                             onhover={circle.isPick ? () => {
@@ -1146,6 +1492,15 @@
         overflow: visible;
     }
 
+    /* Line pieces (static and moving; moving ones are redrawn from segmentProgress) */
+    .static-path {
+        fill: none;
+        shape-rendering: geometricPrecision;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        pointer-events: none;
+    }
+
     .year-axis line {
         stroke: rgba(0, 0, 0, 0.2);
         stroke-width: 1;
@@ -1193,7 +1548,11 @@
         left: 50%;
         transform: translateX(-50%);
         width: calc(100% - 3rem);
-        height: 100vh;
+        /* Mobile Safari: size to the largest viewport (toolbars hidden) and
+           overshoot the bottom, so no gap shows under or behind the browser
+           toolbars as they resize; the overshoot sits off screen */
+        height: calc(100vh + 6rem);
+        height: calc(100lvh + 6rem);
         pointer-events: none;
         z-index: 5;
         overflow: hidden;
@@ -1239,7 +1598,7 @@
         }
 
         .year-axis text {
-            font-size: 80px;
+            font-size: 64px;
         }   
     }
 </style>

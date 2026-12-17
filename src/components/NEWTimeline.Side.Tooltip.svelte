@@ -2,7 +2,8 @@
     import { addedEvents, userId, famous } from "$runes/misc.svelte.js";
     import * as db from "$utils/database.js";
     import { fade } from "svelte/transition";
-    import { onDestroy } from "svelte";
+    import { onDestroy, untrack } from "svelte";
+    import { MOVE_MS } from "$utils/tween.svelte.js";
 
     let {
         circle,
@@ -17,13 +18,32 @@
         onleave,
         dy = 0, // vertical nudge from the parent's collision-avoidance pass
         below = false, // center tooltips only: sit under the dot instead of over it
+        dotCx = undefined, // the dot's x, when the tooltip isn't placed at it (collapsed split events)
+        maxWidth = null, // px cap for side tooltips so long text wraps instead of running off screen
         onmeasure
     } = $props();
 
+    // Tooltips don't travel with their dot: when the dot starts moving the
+    // tooltip hides at once, jumps to its new spot, and fades back in once
+    // the dot's move (MOVE_MS, shared with paths/circles) is over.
+    const watchedCx = $derived(dotCx ?? circle.cx);
+    let settled = $state(true);
+    let lastCx = untrack(() => watchedCx); // no hiding on first render
+    let settleTimer = null;
+    $effect(() => {
+        const x = watchedCx;
+        if (x === lastCx) return;
+        lastCx = x;
+        settled = false;
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => (settled = true), MOVE_MS);
+    });
+
     // offsetHeight ignores the hover scale transform, so this stays stable
     let contentHeight = $state(0);
+    let contentWidth = $state(0);
     $effect(() => {
-        if (contentHeight) onmeasure?.(contentHeight);
+        if (contentHeight) onmeasure?.(contentHeight, contentWidth);
     });
 
     let isAdded = $derived(
@@ -48,6 +68,7 @@
 
     onDestroy(() => {
         clearTimeout(hoverTimeout);
+        clearTimeout(settleTimer);
     });
     // ---------------------------
 
@@ -65,7 +86,8 @@
 </script>
 
 <div
-    transition:fade={{ duration: 250 }}
+    in:fade={{ duration: 250, delay: MOVE_MS }}
+    out:fade={{ duration: 250 }}
     class="html-tooltip"
     class:side-jan={sideData.side === "jan"}
     class:side-ashlee={sideData.side === "ashleé"}
@@ -73,13 +95,15 @@
     class:is-below={isCenter && below}
     class:is-hovered={hoveredId === uniqueId}
     class:is-dimmed={hoveredId !== null && hoveredEventName !== circle.event}
+    class:is-moving={!settled}
     class:is-active-hover={hoveredEventName === circle.event}
     class:is-added={isAdded}
-    style="left: {circle.cx}px; top: {circle.cy + dy}px;"
+    style="left: {circle.cx}px; top: {circle.cy + dy}px;{maxWidth != null ? ` max-width: ${maxWidth}px;` : ''}"
 >
     <div
         class="tooltip-content"
         bind:offsetHeight={contentHeight}
+        bind:offsetWidth={contentWidth}
         role="tooltip"
         onmouseenter={handleMouseEnter}
         onmouseleave={handleMouseLeave}
@@ -131,14 +155,36 @@
         max-width: 300px;
         pointer-events: none;
         z-index: 1;
-        transition: all 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
-        will-change: left, top, transform;
+        /* `left` jumps while hidden (see is-moving); top/transform ease here */
+        transition:
+            top 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94),
+            transform 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94),
+            opacity 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    }
+
+    /* Center tooltips take precedence over side ones */
+    .html-tooltip.is-center {
+        z-index: 2;
     }
 
     .html-tooltip.is-hovered,
     .html-tooltip.is-active-hover {
         z-index: 101; /* Pop to the very top */
         opacity: 1 !important;
+    }
+
+    /* Hidden instantly while the dot moves; the base opacity transition
+       fades it back in once settled */
+    .html-tooltip.is-moving {
+        opacity: 0 !important;
+        transition:
+            top 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94),
+            transform 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94),
+            opacity 0s;
+    }
+
+    .html-tooltip.is-moving .tooltip-content {
+        pointer-events: none;
     }
 
     .html-tooltip.is-dimmed {
@@ -181,7 +227,6 @@
             transform 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94),
             box-shadow 300ms ease,
             opacity 300ms ease;
-        backface-visibility: hidden;
         -webkit-font-smoothing: antialiased;
         transform-origin: center center;
         font-size: var(--12px);

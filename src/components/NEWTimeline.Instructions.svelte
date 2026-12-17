@@ -194,14 +194,14 @@
         left: 50%;
         transform: translate(-50%, -50%);
         padding: 1rem;
-        max-width: 500px;
+        width: 100%;
+        max-width: 360px;
         z-index: 1000;
         display: flex;
         flex-direction: column;
         align-items: center;
         gap: 1rem;
         pointer-events: auto;
-        padding: 1.5rem;
         background-color: rgba(38, 38, 38, 0.9);
         -webkit-backdrop-filter: blur(2px);
         backdrop-filter: blur(2px);
@@ -224,6 +224,7 @@
         box-shadow: none;
         backdrop-filter: none;
         background-color: transparent;
+        padding: 0;
     }
 
     :global(.step .speaker) {
@@ -456,7 +457,19 @@
 
     @media(max-width: 760px) {
         p {
-            font-size: var(--16px);
+            font-size: var(--14px);
+        }
+        :global(.step .speaker) {
+            font-size: var(--14px);
+        }
+        :global(.interaction-span) {
+            font-size: var(--12px);
+        }
+        .img-wrapper {
+            margin-bottom: 1rem;
+        }
+        .step {
+            max-width: 220px;
         }
     }
 </style>

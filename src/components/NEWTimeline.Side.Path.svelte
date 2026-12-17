@@ -1,24 +1,26 @@
 <script>
-    let { d, stroke, pathStrokeWidth, isDimmed } = $props();
+    import { interpolateString } from "d3";
+    import { follow } from "$utils/tween.svelte.js";
+
+    let { d, stroke, pathStrokeWidth } = $props();
+
+    // Path shape is tweened in JS (shared with circles and tooltips) instead of
+    // a CSS `d` transition: older Safari can't animate `d`, newer Safari
+    // animates it out of step with the circles
+    const shownD = follow(() => d, interpolateString);
 </script>
 
-<path 
-    d={d}
+<path
+    d={shownD.current}
     stroke={stroke}
     stroke-width={pathStrokeWidth}
     fill="none"
     stroke-linecap="round"
     stroke-linejoin="round"
-    style="
-        opacity: {isDimmed ? 0.1 : 1};
-        transition: opacity 400ms ease, d 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
-    "
 />
 
 <style>
     path {
-        /* Animates path shape as segments activate on scroll */
-        transition: d 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
         shape-rendering: geometricPrecision;
         pointer-events: none;
     }

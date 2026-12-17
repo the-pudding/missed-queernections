@@ -108,7 +108,7 @@
 	</defs>
 </svg>
 
-<div class="timeline-nav" class:no-blur={index < 1}>
+<div class="timeline-nav" class:no-blur={index < 1} class:blowout-open={activeBlowoutId !== null}>
 	<p id="Ashleé-target-nameplate" class="name" class:nav-hidden={index < 2 || activeBlowoutId !== null} class:dimmed={index === 4}>Ashleé</p>
 	<div class="middle-wrapper" class:nav-hidden={index < 1}>
 		<div class="top-row">
@@ -201,18 +201,20 @@
 		--blur-side-gap: 9rem;
 	}
 
-	/* Blur band: fixed width (full width minus the side gaps), so it covers
+	/* Backdrop band: fixed width (full width minus the side gaps), so it covers
 	   the blowout's video and text as well as the nav controls. Two masks
 	   intersect: one fades the bottom edge (the band extends past the nav so
-	   the falloff is gradual), one softens the left and right edges. */
+	   the falloff is gradual), one softens the left and right edges.
+	   Over the scrolling timeline it's a tint, not a blur: a backdrop-filter
+	   over moving content is re-blurred every scroll frame, which janks
+	   Safari. The blowout doesn't scroll, so it keeps the blur. */
 	.timeline-nav::before {
 		content: "";
 		position: absolute;
 		inset: 0 var(--blur-side-gap) -2rem var(--blur-side-gap);
 		z-index: -1;
 		pointer-events: none;
-		backdrop-filter: blur(2px);
-		-webkit-backdrop-filter: blur(2px);
+		background-color: color-mix(in srgb, var(--color-bg) 70%, transparent);
 		mask-image:
 			linear-gradient(to bottom, black 50%, transparent),
 			linear-gradient(to right, transparent, black 2rem, black calc(100% - 2rem), transparent);
@@ -222,6 +224,12 @@
 			linear-gradient(to right, transparent, black 2rem, black calc(100% - 2rem), transparent);
 		-webkit-mask-composite: source-in;
 		transition: opacity 0.4s ease;
+	}
+
+	.timeline-nav.blowout-open::before {
+		background-color: transparent;
+		backdrop-filter: blur(2px);
+		-webkit-backdrop-filter: blur(2px);
 	}
 
 	/* Hidden on the title step, along with the middle controls */
@@ -449,6 +457,13 @@
 			height: 2.25rem;
 			width: 100px;
         }
+		.desc p {
+			font-size: var(--12px);
+		}
+
+		.category span{
+			font-size: var(--12px);
+		}
     }
 
 	@media(max-width: 600px) {

@@ -5,10 +5,12 @@
         circle,
         fill,
         centerX,
+        progress = 1, // the segment's shared 0..1 animation progress (from NEWTimeline)
         isPick,
         pickLetter,
         isDimmed,
         isFilteredOut = false, // hidden by the nav key filter: no clicks, no animation
+        nearView = true, // near the viewport: only then do pick rings animate
         onhover,
         onleave,
         hoveredEventName,
@@ -16,7 +18,6 @@
         onclick = undefined
     } = $props();
 
-    let pickAtCenter = $state(false);
     let isHoveredAcrossTimeline = $derived(hoveredEventName === circle.event);
 	const isCenterMatch = $derived(
         Boolean(circle.isCenterMatch) || Math.abs(circle.cx - centerX) < 1
@@ -24,42 +25,25 @@
     const r = $derived(isPick || isCenterMatch ? 14 : 7);
     // Filtered-out picks stay drawn (faded) but can't be clicked or hovered
     const isInteractive = $derived(isPick && !isFilteredOut);
-    const showPickRings = $derived(isPick && pickAtCenter && !isFilteredOut);
+    // The rings animate r/stroke-width forever (a repaint every frame), so
+    // they only exist while the pick is near the viewport
+    const showPickRings = $derived(isPick && pickAtCenter && !isFilteredOut && nearView);
     // Click/tap target radius for picks; bigger than the visible dot
     const hitRadius = 36;
 
-    function handleTransitionEnd(event) {
-        if (event.propertyName.includes("transform")) {
-            const isAtCenter = Math.abs(circle.cx - centerX) < 1;
-            if (isPick) {
-                pickAtCenter = isAtCenter;
-            }
-        }
-    }
-</script>
+    // On-screen x comes from the segment's shared progress, the same value
+    // its line pieces are drawn from, so the dot stays exactly on its line
+    const shownCx = $derived(circle.laneX + circle.pullDx * progress);
 
-<defs>
-    <radialGradient
-        id="rainbowGradient"
-        cx="50%"
-        cy="50%"
-        r="50%"
-        fx="50%"
-        fy="50%"
-    >
-        {#each colors as color, i}
-            <stop
-                offset="{(i * 100) / (colors.length - 1)}%"
-                style="stop-color: {color};"
-            />
-        {/each}
-    </radialGradient>
-</defs>
+    // Pick icon/rings show once the dot has actually settled at the center
+    const pickAtCenter = $derived(
+        Boolean(isPick) && Math.abs(shownCx - circle.cx) < 0.5 && Math.abs(circle.cx - centerX) < 1
+    );
+</script>
 
 <g
     class="circle-container"
-    transform={`translate(${circle.cx}, ${circle.cy})`}
-    ontransitionend={handleTransitionEnd}
+    transform="translate({shownCx}, {circle.cy})"
     class:is-active-hover={isHoveredAcrossTimeline}
     class:is-dimmed={isDimmed}
     class:is-pick={isInteractive}
@@ -118,9 +102,7 @@
 
 <style>
     .circle-container {
-        transition:
-            opacity 400ms ease,
-            transform 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        transition: opacity 400ms ease;
         cursor: default;
         pointer-events: all;
         outline: none;
