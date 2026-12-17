@@ -600,6 +600,13 @@
             return;
         }
 
+        // Several segments can switch on in one go: coming out of a blowout
+        // after jumping around its mini-timeline (segments switch on while
+        // audio is paused there), a year-dropdown jump, or a very fast scroll.
+        // Only one clip should play then: the one nearest where the reader
+        // has landed, i.e. the newly reached clip furthest down the page,
+        // and only if it's within a screen above the middle of the screen.
+        let toPlay = null;
         for (const match of audioMatches) {
             const isActive = activeSegmentKeys.has(match.segmentKey);
             const wasActive = currentlyActiveAudioKeys.has(match.segmentKey);
@@ -616,15 +623,23 @@
                 // filter later doesn't suddenly play a clip scrolled past
                 currentlyActiveAudioKeys.add(match.segmentKey);
                 if (filteredOut) continue;
-                currentPlayingAudioCircleId = match.circleId;
-
-                const audioPath = `${base}/assets/audio/clips/${match.audio}.mp3`;
-                playWithCrossfade(audioPath, match.circleId);
+                if (!toPlay || match.segmentKey > toPlay.segmentKey) toPlay = match;
             } else if (!isActive && wasActive) {
                 currentlyActiveAudioKeys.delete(match.segmentKey);
                 if (currentPlayingAudioCircleId === match.circleId) {
                     currentPlayingAudioCircleId = null;
                 }
+            }
+        }
+
+        if (toPlay) {
+            // untrack: reading scroll here mustn't re-run this effect on scroll
+            const tooFarAbove = untrack(
+                () => toPlay.segmentKey < timelineScroll + windowHeight * 0.5 - windowHeight
+            );
+            if (!tooFarAbove) {
+                currentPlayingAudioCircleId = toPlay.circleId;
+                playWithCrossfade(`${base}/assets/audio/clips/${toPlay.audio}.mp3`, toPlay.circleId);
             }
         }
     });
