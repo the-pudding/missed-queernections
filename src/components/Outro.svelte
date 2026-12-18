@@ -46,6 +46,10 @@
 
     .content {
         max-width: 700px;
+        /* Long words like QUEERNECTIONS wrap at large text sizes instead of
+           widening the page. "anywhere" (not break-word) so the centered
+           flex column doesn't size itself to the longest word */
+        overflow-wrap: anywhere;
         padding: 5rem 1rem 2rem 1rem;
         color: var(--white);
         font-size: var(--20px);

@@ -242,7 +242,7 @@
 
   .links {
     width: 100%;
-    min-width: 300px;
+    min-width: min(300px, 100%);
   }
 
   .links p.title {
@@ -303,6 +303,7 @@
 
   .text-wrapper p {
     font-size: var(--14px);
+    overflow-wrap: anywhere; /* long link text at large text sizes */
   }
 
   .img-wrapper {

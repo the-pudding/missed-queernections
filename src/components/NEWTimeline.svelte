@@ -1748,7 +1748,7 @@
     .year-axis text {
         font-family: var(--marsha);
         text-transform: uppercase;
-        font-size: 250px;
+        font-size: 200px;
         font-weight: bold;
         fill: var(--color-gray-900);
         text-anchor: middle;

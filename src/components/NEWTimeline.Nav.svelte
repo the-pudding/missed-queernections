@@ -47,6 +47,44 @@
 	let userHoveredIndex = $state(null);
 	let animatedVisibleIndex = $state(null);
 
+	// Keep each key description on screen. It's centered under its dot, so the
+	// outer dots' descriptions would run past the edge on narrow or zoomed-in
+	// screens (and widen the page, even while hidden). --shift slides the box
+	// back in; the reveal circle shifts the other way so it still grows from the dot.
+	function fitDescs(keyEl) {
+		const EDGE = 8;
+		let raf = 0;
+		const fit = () => {
+			cancelAnimationFrame(raf);
+			raf = requestAnimationFrame(() => {
+				const vw = document.documentElement.clientWidth;
+				for (const desc of keyEl.querySelectorAll(".desc")) {
+					const dot = desc.previousElementSibling.getBoundingClientRect();
+					const w = desc.offsetWidth;
+					const left = dot.left + dot.width / 2 - w / 2;
+					const fitted = Math.min(Math.max(left, EDGE), vw - EDGE - w);
+					desc.style.setProperty("--shift", `${Math.round(fitted - left)}px`);
+				}
+			});
+		};
+		fit();
+		// The key also moves when the nav row around it animates (Jump to sliding in)
+		const nav = keyEl.closest(".timeline-nav");
+		addEventListener("resize", fit);
+		nav?.addEventListener("transitionend", fit);
+		keyEl.addEventListener("pointerenter", fit, true);
+		keyEl.addEventListener("focusin", fit);
+		return {
+			destroy() {
+				cancelAnimationFrame(raf);
+				removeEventListener("resize", fit);
+				nav?.removeEventListener("transitionend", fit);
+				keyEl.removeEventListener("pointerenter", fit, true);
+				keyEl.removeEventListener("focusin", fit);
+			}
+		};
+	}
+
 	const [domainStart, domainEnd] = yScale.domain();
 	const yearOptions = d3.timeYear
 		.range(domainStart, d3.timeYear.offset(domainEnd, 1))
@@ -202,7 +240,7 @@
 			</div>
 		{/if}
 			{#if showKey}
-			<div id="key" transition:fade={{ duration: KEY_FADE_MS }}>
+			<div id="key" use:fitDescs transition:fade={{ duration: KEY_FADE_MS }}>
 			{#each keyData as category, i}
 				<div
 					class="category category-{category.categoryShort}"
@@ -311,7 +349,7 @@
 
 	.middle-wrapper {
 		display: flex;
-		max-width: 400px;
+		max-width: 25rem; /* 400px at default text size */
 		flex-direction: column;
 		align-items: center;
 		gap: 0.5rem;
@@ -453,6 +491,10 @@
 		font-weight: 700;
 		font-size: var(--18px);
 		width: 120px;
+		/* Never narrower than its text, so it grows with larger text sizes */
+		min-width: max-content;
+		padding-inline: 0.25rem;
+		white-space: nowrap;
 		height: 2.5rem;
 		display: flex;
 		align-items: center;
@@ -500,7 +542,10 @@
 		   snap inward after fading in. */
 		width: min(12rem, 60vw);
 		/* The key's dots need this much room (7 dots); see #key below */
-		--key-min-width: 14rem;
+		/* Dot size; shrinks below 2rem only if 7 dots wouldn't fit on screen
+		   (very large text on a narrow screen) */
+		--dot: min(2rem, calc((100vw - 1rem) / 7));
+		--key-min-width: calc(var(--dot) * 7);
 		display: grid;
 		/* Track locked to the slot's width: an auto track would grow to fit
 		   the key while it's shown and shrink back when it leaves, snapping
@@ -561,8 +606,8 @@
 	}
 
 	.dot {
-		width: 2rem;
-		height: 2rem;
+		width: var(--dot, 2rem);
+		height: var(--dot, 2rem);
 		border-radius: 50%;
 		cursor: pointer;
 		transform: scale(1);
@@ -595,7 +640,7 @@
 		position: absolute;
 		top: 2rem; /* pushed a little below the dot */
 		left: 50%;
-		transform: translateX(-50%);
+		transform: translateX(calc(-50% + var(--shift, 0px)));
 		display: flex;
 		flex-direction: column;
 		border-radius: 1rem;
@@ -604,9 +649,10 @@
 		color: var(--color-bg);
 		/* make it wider than the dot */
 		width: 260px;
+		max-width: calc(100vw - 1rem);
 
-		/* blob reveal */
-		clip-path: circle(0% at 50% 0%);
+		/* blob reveal, centered on the dot even when --shift moves the box */
+		clip-path: circle(0% at calc(50% - var(--shift, 0px)) 0%);
 		opacity: 0;
 		transition:
 			clip-path 0.45s ease,
@@ -614,7 +660,7 @@
 	}
 
 	.desc.visible {
-		clip-path: circle(150% at 50% 0%);
+		clip-path: circle(150% at calc(50% - var(--shift, 0px)) 0%);
 		opacity: 1;
 	}
 
@@ -649,7 +695,7 @@
 
 	@media(max-width: 600px) {
 		.middle-wrapper {
-			max-width: 260px;
+			max-width: 16.25rem; /* 260px at default text size */
 			padding-top: 0.5rem;
 		}
 
@@ -658,16 +704,12 @@
 		}
 
 		.key-slot {
-			--key-min-width: 12.25rem; /* 7 dots at 1.75rem */
+			--dot: min(1.75rem, calc((100vw - 1rem) / 7));
 		}
 
-		.dot {
-			width: 1.75rem;
-			height: 1.75rem;
-		}
 		
 		.desc {
-			max-width: 200px;
+			max-width: min(200px, calc(100vw - 1rem));
 		}
 
 		label, .btn-toggle, select {
@@ -700,8 +742,12 @@
 		}
 
 		.name {
-			font-size: var(--14px);
+			/* Grows with larger text, but only until it would crowd the
+			   controls between the nameplates off a narrow screen. 4.5vw is
+			   above 14px on every phone width, so default sizing is unchanged */
+			font-size: min(var(--14px), 4.5vw);
 			width: 80px;
+			padding-inline: 0.125rem;
 		}
 	}
 </style>

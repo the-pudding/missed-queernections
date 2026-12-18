@@ -463,6 +463,7 @@
     }
 
     .connection-count, .top-info p.connection-count {
+        overflow-wrap: break-word; /* long words like QUEERNECTIONS at large text sizes */
         font-size: var(--24px);
         line-height: 1.2;
         font-weight: 700;

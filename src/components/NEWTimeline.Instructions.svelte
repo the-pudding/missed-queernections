@@ -105,6 +105,30 @@
             };
         }
     });
+
+    // Steps are fixed and centered, so with large text or a zoomed-in browser a
+    // step can be taller than the screen, and its top and bottom (including the
+    // Begin buttons) would be out of reach. Then it gets .too-tall: capped to the
+    // screen and scrollable. Steps that fit keep overflow visible so the image
+    // tilt shadow isn't clipped.
+    function fitToScreen(el) {
+        const MARGIN = 16;
+        const check = () => {
+            el.classList.toggle("too-tall", el.scrollHeight > window.innerHeight - MARGIN);
+        };
+        const ro = new ResizeObserver(check);
+        for (const child of el.children) ro.observe(child);
+        check();
+        addEventListener("resize", check);
+        el.addEventListener("load", check, true); // images arriving
+        return {
+            destroy() {
+                ro.disconnect();
+                removeEventListener("resize", check);
+                el.removeEventListener("load", check, true);
+            }
+        };
+    }
 </script>
 
 {#each copy.timelineInstructions as step, i}
@@ -115,6 +139,7 @@
             id="step-{i}"
             class="step"
             aria-hidden={i > 0 ? "true" : undefined}
+            use:fitToScreen
             transition:fly={{ y: prefersReducedMotion.current ? 0 : 50, duration: 500 }}
         >
             {#if index == 0}
@@ -205,7 +230,7 @@
         transform: translate(-50%, -50%);
         padding: 1rem;
         width: 100%;
-        max-width: 360px;
+        max-width: 22.5rem; /* 360px at default text size; grows with larger text */
         z-index: 1000;
         display: flex;
         flex-direction: column;
@@ -220,10 +245,21 @@
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
     }
 
+    .step:global(.too-tall) {
+        max-height: calc(100vh - 1rem);
+        max-height: calc(100dvh - 1rem);
+        overflow-y: auto;
+        justify-content: flex-start;
+    }
+
+    .step:global(.too-tall) > :global(*) {
+        flex-shrink: 0;
+    }
+
     #step-0 {
         border: 0;
         width: 100%;
-        max-width: 600px;
+        max-width: 37.5rem; /* 600px at default text size */
         box-shadow: none;
         backdrop-filter: none;
         background-color: transparent;
