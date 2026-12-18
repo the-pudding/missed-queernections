@@ -25,13 +25,13 @@ export const longThemes = [ {theme: "representation", longTheme: "All representa
                         ];
 
 export const colors = [
-    "#FF94CD", // Light Hot Pink
-    "#FF7676", // Soft Coral Red
-    "#FFAE58", // Bright Apricot Orange
-    "#FFD426", // Sunny Yellow
-    "#B18CFF", // Bright Lavender (Fixed from dark purple!)
-    "#5CE1E1", // Electric Mint Cyan
-    "#7CD67C"  // Fresh Lime Green
+    "#FF9DD2", // Light Hot Pink
+    "#FF7C7F", // Soft Coral Red
+    "#ef9a3f", // Bright Apricot Orange
+    "#F8D13C", // Sunny Yellow
+    "#B493FE", // Bright Lavender (Fixed from dark purple!)
+    "#38FCFE", // Electric Mint Cyan
+    "#91EB90"  // Fresh Lime Green
 ];
 
 export function normalizeEventKey(str) {

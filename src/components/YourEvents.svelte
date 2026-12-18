@@ -288,13 +288,13 @@
 <style>
     .events-wrapper {
         --mesh-gradient: 
-            radial-gradient(at 10% 15%, #FF94CD 0px, transparent 55%),
-            radial-gradient(at 85% 15%, #FF7676 0px, transparent 55%),
-            radial-gradient(at 50% 35%, #FFAE58 0px, transparent 50%),
-            radial-gradient(at 15% 55%, #FFD426 0px, transparent 50%),
-            radial-gradient(at 80% 55%, #B18CFF 0px, transparent 50%),
-            radial-gradient(at 30% 85%, #5CE1E1 0px, transparent 50%),
-            radial-gradient(at 85% 85%, #7CD67C 0px, transparent 50%);
+            radial-gradient(at 10% 15%, #FF9DD2 0px, transparent 55%),
+            radial-gradient(at 85% 15%, #FF7C7F 0px, transparent 55%),
+            radial-gradient(at 50% 35%, #ef9a3f 0px, transparent 50%),
+            radial-gradient(at 15% 55%, #F8D13C 0px, transparent 50%),
+            radial-gradient(at 80% 55%, #B493FE 0px, transparent 50%),
+            radial-gradient(at 30% 85%, #38FCFE 0px, transparent 50%),
+            radial-gradient(at 85% 85%, #91EB90 0px, transparent 50%);
         font-family: var(--sans);
         position: fixed;
         /* Anchored to the bottom and sized to the visible viewport (dvh), so
