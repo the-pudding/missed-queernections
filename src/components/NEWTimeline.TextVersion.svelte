@@ -131,7 +131,7 @@
     Skip the text version of the timeline
 </a>
 
-<section class="sr-only" aria-labelledby="text-version-heading">
+<section class="sr-only" aria-labelledby="text-version-heading" data-text-version>
     <h2 id="text-version-heading">The story and timeline as text</h2>
 
     <h3>Introduction</h3>

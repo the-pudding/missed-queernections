@@ -1423,12 +1423,16 @@
             {blowoutData}
         />
     </div>
-    <TextVersion onOpen={openPickByName} />
+    <!-- While a blowout is open, everything but it and the nav's Sound button is inert -->
+    <div inert={activeBlowoutId !== null}>
+        <TextVersion onOpen={openPickByName} />
+    </div>
 
     <!-- tabindex -1: target of the text version's skip link -->
     <figure
         id="visual-timeline"
         tabindex="-1"
+        inert={activeBlowoutId !== null}
         style="height: {totalHeight}px;"
         bind:clientWidth={svgWidth}
         bind:this={figureEl}

@@ -1,6 +1,6 @@
 <script>
     import { base } from "$app/paths";
-    import { getContext, untrack } from "svelte";
+    import { getContext, untrack, tick } from "svelte";
 	import { addedEvents, userId, longThemes, isAudioMuted, colors, famous, isTouch, setAudioPlaying } from "$runes/misc.svelte.js";
     import * as db from "$utils/database.js";
     import tilt from "$actions/tilt.js";
@@ -43,6 +43,100 @@
         longThemes.find(item => item.theme === eventObject?.theme)
     );
     let wrapperEl = $state(null);
+
+    // ─── DIALOG BEHAVIOR ───────────────────────────────────────────────────
+    // On open: focus moves to the close button. While open: Tab cycles
+    // through the blowout plus the nav's Sound button (it plays and pauses
+    // the conversation, so it has to stay reachable; NEWTimeline makes the
+    // rest of the page inert), and Escape closes. On close: focus returns
+    // to the dot (or text-version button) of the event being shown, which
+    // may differ from the one that opened it after using the mini-timeline.
+    let overlayEl = $state(null);
+    let closeBtnEl = $state(null);
+    const isOpen = $derived(activeBlowoutId !== null);
+    let wasOpen = false;
+    let openerEl = null;
+    let shownEvent = null;
+    let announcement = $state("");
+
+    $effect(() => {
+        const open = isOpen;
+        const eventName = blowoutData?.event ?? null;
+        untrack(() => {
+            if (open && !wasOpen) {
+                openerEl = document.activeElement;
+                announcement = "";
+                tick().then(() => closeBtnEl?.focus({ preventScroll: true }));
+            } else if (open && eventName && shownEvent && eventName !== shownEvent) {
+                // Moved to another event: the dialog's title changes, but
+                // screen readers don't re-read it, so announce it
+                announcement = `Now showing ${eventName}`;
+            } else if (!open && wasOpen) {
+                restoreFocus(shownEvent);
+            }
+            if (open && eventName) shownEvent = eventName;
+            wasOpen = open;
+        });
+    });
+
+    function restoreFocus(eventName) {
+        const label = `Open more about ${eventName}`;
+        const textVersion = openerEl?.closest?.("[data-text-version]");
+        const candidates = textVersion
+            ? textVersion.querySelectorAll("button")
+            : document.querySelectorAll("#visual-timeline g.circle-container[role='button']");
+        const target =
+            [...candidates].find(
+                (el) => (el.getAttribute("aria-label") ?? el.textContent.trim()) === label
+            ) ?? openerEl;
+        // The page already scrolled to the shown event; don't let focus scroll it
+        target?.focus?.({ preventScroll: true });
+        openerEl = null;
+    }
+
+    function focusablesInDialog() {
+        if (!overlayEl) return [];
+        const items = [
+            ...overlayEl.querySelectorAll(
+                "a[href], button:not([disabled]), [tabindex]:not([tabindex='-1'])"
+            )
+        ].filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
+        const sound = document.querySelector(".timeline-nav .btn-wrapper:not(.nav-hidden) .btn-toggle");
+        if (sound) items.push(sound);
+        return items;
+    }
+
+    // The mini-timeline is one Tab stop (the current event's dot); arrow
+    // keys move between dots and Enter/Space opens one, instead of 60+ Tabs
+    function handleMiniDotKeydown(e, i) {
+        const keys = { ArrowUp: i - 1, ArrowLeft: i - 1, ArrowDown: i + 1, ArrowRight: i + 1, Home: 0, End: allPickEvents.length - 1 };
+        if (!(e.key in keys)) return;
+        e.preventDefault();
+        const dots = e.currentTarget.parentElement.querySelectorAll(".mini-dot");
+        const next = dots[Math.max(0, Math.min(dots.length - 1, keys[e.key]))];
+        if (!next) return;
+        e.currentTarget.tabIndex = -1;
+        next.tabIndex = 0;
+        next.focus({ preventScroll: true });
+    }
+
+    function handleKeydown(e) {
+        if (!isOpen) return;
+        if (e.key === "Escape") {
+            e.preventDefault();
+            onClose?.();
+            return;
+        }
+        if (e.key !== "Tab") return;
+        const items = focusablesInDialog();
+        if (!items.length) return;
+        const i = items.indexOf(document.activeElement);
+        const next = e.shiftKey
+            ? items[i <= 0 ? items.length - 1 : i - 1]
+            : items[i === -1 || i === items.length - 1 ? 0 : i + 1];
+        e.preventDefault();
+        next.focus({ preventScroll: true });
+    }
     let currentTime = $state(0);
     let timestamps = $state([]);
     let audioElement = $state(null);
@@ -247,15 +341,21 @@
     });
 </script>
 
+<svelte:window onkeydown={handleKeydown} />
+
 <div
+    bind:this={overlayEl}
     class="blowout-overlay"
     class:is-expanded={activeBlowoutId !== null}
+    role={isOpen ? "dialog" : undefined}
+    aria-labelledby={isOpen && eventObject ? "blowout-title" : undefined}
     style="--theme-color: {blowoutData?.color ||
         blowoutColor}; --origin-x: {originX}; --origin-y: {originY}; --bg-image: {bgImageUrl}"
 >
+    <p class="sr-only" aria-live="polite">{announcement}</p>
     {#if blowoutData && eventObject}
         <div class="button-group">
-            <button onclick={onClose} class="close-button">
+            <button onclick={onClose} class="close-button" bind:this={closeBtnEl}>
             <svg
                 width="20"
                 height="20"
@@ -313,11 +413,12 @@
                     {/if}
 				</figure>
                 <div class="text-wrapper">
-                    <h3>
+                    <h3 id="blowout-title">
                         <button
                             class="add-btn"
                             onclick={handleAddClick}
-                            aria-label={isAdded ? "Remove event" : "Add event"}
+                            aria-label={`Add ${eventObject.event} to your events`}
+                            aria-pressed={isAdded}
                         >
                             <svg
                                 width="12"
@@ -407,10 +508,10 @@
             </div>
         </div>
 
-        <nav class="mini-timeline">
+        <nav class="mini-timeline" aria-label="Other events to explore">
             <div class="mini-line"></div>
             <div class="dir-wrapper prev-wrapper" class:disabled={!canGoPrev}>
-                <button onclick={onPrev} class="mini-arrow" aria-label="Previous event">
+                <button onclick={onPrev} class="mini-arrow" aria-label="Previous event" disabled={!canGoPrev}>
                     <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
                         <polyline
                             points="4,14 10,6 16,14"
@@ -446,8 +547,10 @@
                             class:is-current={i === currentIndex}
                             class:no-nav={isTouch.current}
                             onclick={isTouch.current ? undefined : () => onNavigateTo(i)}
-                            tabindex={isTouch.current ? -1 : undefined}
+                            tabindex={isTouch.current || i !== currentIndex ? -1 : 0}
+                            onkeydown={(e) => handleMiniDotKeydown(e, i)}
                             aria-label={pick.event}
+                            aria-current={i === currentIndex ? "true" : undefined}
                             style="background: {pick.color}; top: {pct}%"
                         ></button>
                     {/each}
@@ -455,7 +558,7 @@
             </div>
 
             <div class="dir-wrapper next-wrapper" class:disabled={!canGoNext}>
-                <button onclick={onNext} class="mini-arrow" aria-label="Next event">
+                <button onclick={onNext} class="mini-arrow" aria-label="Next event" disabled={!canGoNext}>
                     <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
                         <polyline
                             points="4,6 10,14 16,6"

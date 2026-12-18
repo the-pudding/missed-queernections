@@ -84,6 +84,7 @@
 
 <div
     class="events-wrapper"
+    inert={blowoutOpen}
     class:wiggle={index == 9 && !hasClickedToggle}
     style="transform: translateY({(index < 9 && !atEnd && !blowoutOpen)
         ? '200%'
