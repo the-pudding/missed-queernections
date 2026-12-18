@@ -114,7 +114,8 @@
         <button
             class="add-btn"
             onclick={handleClick}
-            aria-label={isAdded ? "Remove event" : "Add event"}
+            aria-label={`Add ${circle.event} to your events`}
+            aria-pressed={isAdded}
         >
             <svg
                 width="8"

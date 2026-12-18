@@ -27,6 +27,7 @@
     import inView from "$actions/inView.js";
     import Nav from "$components/NEWTimeline.Nav.svelte";
     import Instructions from "$components/NEWTimeline.Instructions.svelte";
+    import TextVersion from "$components/NEWTimeline.TextVersion.svelte";
     import Outro from "$components/Outro.svelte";
 
     // ─── SECTION STATE ───────────────────────────────────────────────────────
@@ -175,6 +176,17 @@
                 })
             );
         };
+    }
+
+    // "Open more about…" in the text version: open the event's blowout as if
+    // its dot had been clicked
+    function openPickByName(eventName) {
+        for (const sideData of renderedData) {
+            for (const theme of sideData.themesData) {
+                const circle = theme.circles.find((c) => c.event === eventName && c.isPick);
+                if (circle) return handlePickClick(circle, theme.themeColor);
+            }
+        }
     }
 
     function scrollToYear(yearStr) {
@@ -1411,7 +1423,16 @@
             {blowoutData}
         />
     </div>
-    <figure style="height: {totalHeight}px;" bind:clientWidth={svgWidth} bind:this={figureEl}>
+    <TextVersion onOpen={openPickByName} />
+
+    <!-- tabindex -1: target of the text version's skip link -->
+    <figure
+        id="visual-timeline"
+        tabindex="-1"
+        style="height: {totalHeight}px;"
+        bind:clientWidth={svgWidth}
+        bind:this={figureEl}
+    >
         <!-- HTML tooltip layer: sits above SVG -->
         <div class="html-overlay" style="height: {svgHeight}px;">
             <div class="curtain-container" class:gone={curtainGone}>
@@ -1508,7 +1529,8 @@
                         </linearGradient>
                     {/each}
                 </defs>
-                <g class="year-axis">
+                <!-- Decorative for screen readers: the text version has it all -->
+                <g class="year-axis" aria-hidden="true">
                     {#each yearTicks as year}
                         {@const y = yScale(year)}
                         {#if year.getFullYear() >= 1987 && year.getFullYear() <= 2026}
@@ -1526,6 +1548,7 @@
                                 <!-- Dimmed on the group, not per piece, so the
                                      pieces' overlapping round caps don't show -->
                                 <g
+                                    aria-hidden="true"
                                     class="paths-{sideData.side}-{theme.themeName}"
                                     style="opacity: {isThemeDimmed(theme.themeName) ? 0.1 : 1}; transition: opacity 400ms ease;"
                                 >
@@ -1620,6 +1643,11 @@
         width: calc(100% - 4.25rem);
         margin: 0 auto 0 auto;
         position: relative;
+    }
+
+    /* Focused only by the text version's skip link; a 60,000px-tall outline helps no one */
+    figure:focus {
+        outline: none;
     }
 
     svg {

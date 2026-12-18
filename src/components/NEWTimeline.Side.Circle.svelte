@@ -49,6 +49,7 @@
     class:is-pick={isInteractive}
     class:is-filtered-out={isFilteredOut}
     role={isInteractive ? "button" : "presentation"}
+    aria-label={isInteractive ? `Open more about ${circle.event}` : undefined}
     tabindex={isInteractive ? 0 : undefined}
     onclick={isInteractive ? onclick : undefined}
     onkeydown={isInteractive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onclick?.(); } } : undefined}

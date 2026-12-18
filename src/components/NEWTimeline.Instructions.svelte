@@ -105,7 +105,14 @@
 
 {#each copy.timelineInstructions as step, i}
     {#if i === index}
-        <div id="step-{i}" class="step" transition:fly={{ y: 50, duration: 500 }}>
+        <!-- Steps after the title are read from the text version
+             (NEWTimeline.TextVersion), which has every step at once -->
+        <div
+            id="step-{i}"
+            class="step"
+            aria-hidden={i > 0 ? "true" : undefined}
+            transition:fly={{ y: 50, duration: 500 }}
+        >
             {#if index == 0}
                 <div class="wordmark">
                     <a href="https://pudding.cool" aria-label="The Pudding" target="_self">
