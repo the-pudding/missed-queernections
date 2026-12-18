@@ -142,7 +142,7 @@
 	</defs>
 </svg>
 
-<div class="timeline-nav" class:no-blur={index < 1} class:blowout-open={activeBlowoutId !== null}>
+<nav class="timeline-nav" aria-label="Timeline controls" class:no-blur={index < 1} class:blowout-open={activeBlowoutId !== null}>
 	<p id="Ashleé-target-nameplate" class="name" class:nav-hidden={index < 2 || activeBlowoutId !== null} class:dimmed={index === 4}>Ashleé</p>
 	<div class="middle-wrapper" class:nav-hidden={index < 1}>
 		<div class="top-row">
@@ -254,7 +254,7 @@
 		</div>
 	</div>
 	<p id="Jan-target-nameplate" class="name" class:nav-hidden={index < 2 || activeBlowoutId !== null} class:dimmed={index === 3}>Jan</p>
-</div>
+</nav>
 
 <style>
 	.timeline-nav {

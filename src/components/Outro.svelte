@@ -4,7 +4,10 @@
     import { addedEvents, queernections } from "$runes/misc.svelte.js";
 </script>
 
-<section class="outro">
+<section class="outro" aria-labelledby="outro-heading">
+    <!-- Screen readers: closes the timeline's year headings, so the closing
+         text and Notes aren't read as part of the last year -->
+    <h2 class="sr-only" id="outro-heading">Conclusion</h2>
     <div class="content">
         {#each copy.closing as graf}
             <p>{@html graf.value}</p>
@@ -26,7 +29,7 @@
     </div>
 
     <div class="notes">
-        <h3 class="events-label">Notes</h3>
+        <h3 class="events-label" aria-level="2">Notes</h3>
         {#each copy.notes as graf}
             <p>{@html graf.value}</p>
         {/each}

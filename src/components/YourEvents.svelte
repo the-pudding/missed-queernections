@@ -197,7 +197,7 @@
         <div class="bottom-info">
             <div class="list-wrapper">
                 {#if $addedEvents.length > 0}
-                    <p class="events-label">Your events ({$addedEvents.length})</p>
+                    <p class="events-label" role="heading" aria-level="3">Your events ({$addedEvents.length})</p>
                     <ul class="event-list">
                         {#each $addedEvents as event}
                             {@const eventSecondary = secondaryByEvent.get(event)}
@@ -242,7 +242,7 @@
                 {/if}
             </div>
             <div class="list-wrapper">
-                <p class="events-label">All other events ({remainingEvents.length})</p>
+                <p class="events-label" role="heading" aria-level="3">All other events ({remainingEvents.length})</p>
                 <ul class="event-list">
                     {#each remainingEvents as event}
                         <li>

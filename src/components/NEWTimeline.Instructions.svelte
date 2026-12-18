@@ -123,7 +123,12 @@
                         {@html wordmark}
                     </a>
                 </div>
-                <h1 style="background-image: {animatedGradient}; animation-delay: {animationDelay};">
+                <!-- Visual title; screen readers get the permanent sr-only h1 in NEWTimeline -->
+                <!-- svelte-ignore a11y_hidden -->
+                <h1
+                    aria-hidden="true"
+                    style="background-image: {animatedGradient}; animation-delay: {animationDelay};"
+                >
                     Missed Queer- nections
                 </h1>
                 <p class="centered">{@html step.text}</p>

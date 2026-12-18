@@ -418,7 +418,8 @@
                     {/if}
 				</figure>
                 <div class="text-wrapper">
-                    <h3 id="blowout-title">
+                    <!-- Styled as an h3; announced as level 2 (the dialog's top heading) -->
+                    <h3 aria-level="2" aria-labelledby="blowout-title">
                         <button
                             class="add-btn"
                             onclick={handleAddClick}
@@ -452,7 +453,7 @@
                                 />
                             </svg>
                         </button>
-                        {eventObject.event}
+                        <span id="blowout-title">{eventObject.event}</span>
                     </h3>
                     {#if eventObject.eventSecondary}
                         <p class="secondary">{eventObject.eventSecondary}</p>

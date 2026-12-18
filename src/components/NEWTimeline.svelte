@@ -1483,6 +1483,9 @@
     id="timeline"
     bind:this={timelineSectionElement}
 >
+    <!-- The page's h1, always present: the visible title (step 0) is removed
+         once you scroll past it, which would leave the outline without a top -->
+    <h1 class="sr-only">Missed Queernections</h1>
     <div class="sticky-header">
         <Nav
             {yScale}
