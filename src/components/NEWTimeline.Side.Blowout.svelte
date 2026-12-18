@@ -1,6 +1,7 @@
 <script>
     import { base } from "$app/paths";
     import { getContext, untrack, tick } from "svelte";
+    import { prefersReducedMotion } from "svelte/motion";
 	import { addedEvents, userId, longThemes, isAudioMuted, colors, famous, isTouch, setAudioPlaying } from "$runes/misc.svelte.js";
     import * as db from "$utils/database.js";
     import tilt from "$actions/tilt.js";
@@ -272,7 +273,10 @@
             const offset =
                 grafRect.top - containerRect.top - container.clientHeight / 2 + grafRect.height / 2;
 
-            container.scrollBy({ top: offset, behavior: "smooth" });
+            container.scrollBy({
+                top: offset,
+                behavior: prefersReducedMotion.current ? "instant" : "smooth"
+            });
         });
     });
 
@@ -397,7 +401,8 @@
                             <video 
                                 class="blowout-image" 
                                 src={videoUrl} 
-                                autoplay 
+                                autoplay={!prefersReducedMotion.current}
+                                preload="metadata"
                                 muted 
                                 loop 
                                 playsinline
@@ -607,6 +612,25 @@
         clip-path: circle(150% at var(--origin-x, 50%) var(--origin-y, 50%));
         pointer-events: all;
         transition: clip-path 1.5s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Reduce motion: a short fade in and out instead of the expanding
+       circle (opts back in past the site-wide reduce-motion rule in app.css).
+       After the rules above, so it overrides their clip-path. */
+    @media (prefers-reduced-motion: reduce) {
+        .blowout-overlay,
+        .blowout-overlay.is-expanded {
+            clip-path: none;
+            transition: opacity 200ms ease !important;
+        }
+
+        .blowout-overlay {
+            opacity: 0;
+        }
+
+        .blowout-overlay.is-expanded {
+            opacity: 1;
+        }
     }
 
     /* ── Main content ────────────────────────────────────────────────────── */

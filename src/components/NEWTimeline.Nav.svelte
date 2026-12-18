@@ -217,6 +217,7 @@
 							aria-pressed={isTouch.current ? undefined : activeCategory.value === category.categoryShort}
 							aria-expanded={isTouch.current ? userHoveredIndex === i : undefined}
 							aria-label={isTouch.current ? category.categoryLong : `Show only ${category.categoryLong}`}
+							aria-describedby="key-desc-{category.categoryShort}"
 							style="background-color: {colors[i]}"
 							onclick={() => handleDotClick(i, category.categoryShort)}
 							onkeydown={(e) => {
@@ -227,9 +228,16 @@
 							}}
 							onmouseenter={() => { if (!isTouch.current) userHoveredIndex = i; }}
 							onmouseleave={() => { if (!isTouch.current) userHoveredIndex = null; }}
+							onfocus={() => (userHoveredIndex = i)}
+							onblur={() => { if (userHoveredIndex === i) userHoveredIndex = null; }}
 						></div>
+						<!-- Shown on hover and on keyboard focus. Screen readers get it as the
+						     dot's description (aria-describedby), so it's hidden from them here
+						     to avoid reading it twice -->
 						<div
 							class="desc"
+							id="key-desc-{category.categoryShort}"
+							aria-hidden="true"
 							style="background-color: {colors[i]}"
 							class:visible={userHoveredIndex !== null
 								? i === userHoveredIndex

@@ -2,6 +2,7 @@
     import wordmark from "$svg/wordmark_script_stacked_plain.svg";
     import { getContext, tick, onMount } from "svelte";
     import { fly } from "svelte/transition";
+    import { prefersReducedMotion } from "svelte/motion";
     const copy = getContext("copy");
     import { isAudioMuted, audioUnlocked, colors, setAudioPlaying } from "$runes/misc.svelte.js";
     import { playClip, unlockAudio } from "$utils/clipPlayer.js";
@@ -46,6 +47,9 @@
         };
     });
 
+    // Reduce motion: jump instead of smooth scrolling
+    const scrollBehavior = () => (prefersReducedMotion.current ? "instant" : "smooth");
+
     function selectAudioOption(withAudio) {
         // 1. MUST BE SYNCHRONOUS: Unlock audio policy immediately in user click stack
         if (withAudio) {
@@ -69,9 +73,9 @@
 
             if (step1Target) {
                 const targetY = step1Target.getBoundingClientRect().top + window.scrollY;
-                window.scrollTo({ top: targetY, behavior: "smooth" });
+                window.scrollTo({ top: targetY, behavior: scrollBehavior() });
             } else {
-                window.scrollTo({ top: window.innerHeight * 1.5, behavior: "smooth" });
+                window.scrollTo({ top: window.innerHeight * 1.5, behavior: scrollBehavior() });
             }
         });
     }
@@ -111,7 +115,7 @@
             id="step-{i}"
             class="step"
             aria-hidden={i > 0 ? "true" : undefined}
-            transition:fly={{ y: 50, duration: 500 }}
+            transition:fly={{ y: prefersReducedMotion.current ? 0 : 50, duration: 500 }}
         >
             {#if index == 0}
                 <div class="wordmark">

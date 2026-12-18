@@ -55,6 +55,24 @@
 	}
 }
 
+/* Reduce motion: every CSS transition and animation finishes at once
+   (the curtain is simply open, pulses/rings/gradient flows/wiggles stop,
+   tooltips appear without moving). Components may opt back in to a short
+   fade with their own !important rule (e.g. the blowout). Movement driven
+   from JavaScript checks prefersReducedMotion (svelte/motion) instead. */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-delay: 0s !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		transition-delay: 0s !important;
+		scroll-behavior: auto !important;
+	}
+}
+
 h1 {
 	font-size: var(--48px, 48px);
 }

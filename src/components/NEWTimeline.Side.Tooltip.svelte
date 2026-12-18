@@ -20,7 +20,8 @@
         below = false, // center tooltips only: sit under the dot instead of over it
         dotCx = undefined, // the dot's x, when the tooltip isn't placed at it (collapsed split events)
         maxWidth = null, // px cap for side tooltips so long text wraps instead of running off screen
-        onmeasure
+        onmeasure,
+        onfocuschange // (focused: boolean) when keyboard focus enters/leaves the tooltip
     } = $props();
 
     // Tooltips don't travel with their dot: when the dot starts moving the
@@ -101,6 +102,10 @@
     class:is-moving={!settled}
     class:is-active-hover={hoveredEventName === circle.event}
     class:is-added={isAdded}
+    onfocusin={() => onfocuschange?.(true)}
+    onfocusout={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) onfocuschange?.(false);
+    }}
     style="left: {circle.cx}px; top: {circle.cy + dy}px;{maxWidth != null ? ` max-width: ${maxWidth}px;` : ''}"
 >
     <div

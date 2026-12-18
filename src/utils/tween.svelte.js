@@ -1,4 +1,5 @@
 import { untrack } from "svelte";
+import { prefersReducedMotion } from "svelte/motion";
 import { interpolateNumber, easeQuadOut } from "d3";
 
 // Shared timing for everything that moves when a timeline segment activates
@@ -34,7 +35,7 @@ export function follow(getTarget, interpolate = interpolateNumber) {
 		const target = getTarget();
 		// Start from whatever is on screen, so interrupted moves stay smooth
 		const from = untrack(() => shown);
-		if (from === target || from == null) {
+		if (from === target || from == null || prefersReducedMotion.current) {
 			shown = target;
 			return;
 		}

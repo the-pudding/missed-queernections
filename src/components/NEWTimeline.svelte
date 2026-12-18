@@ -5,6 +5,7 @@
     import { untrack } from "svelte";
     import { SvelteMap } from "svelte/reactivity";
     import { MOVE_MS } from "$utils/tween.svelte.js";
+    import { prefersReducedMotion } from "svelte/motion";
     import { playClip } from "$utils/clipPlayer.js";
     import combinedData from "$data/combined.csv";
     import copy from "$data/copy.json";
@@ -195,6 +196,11 @@
         if (yPixel > maxScroll) maxScroll = yPixel;
         const targetScrollY = Math.max(0, yPixel - windowHeight / 2);
         const distance = targetScrollY - window.scrollY;
+        // Reduce motion: just jump, no scrolling or fading
+        if (prefersReducedMotion.current) {
+            window.scrollTo({ top: targetScrollY, behavior: "instant" });
+            return;
+        }
         if (!figureEl || Math.abs(distance) < 1) {
             window.scrollTo({ top: targetScrollY, behavior: "smooth" });
             return;
@@ -742,8 +748,9 @@
             }
             const start = performance.now();
             // Segments flipped well above the screen (e.g. after jumping ahead
-            // with the year dropdown) snap instead of tweening unseen
-            const snapAbove = timelineScroll - windowHeight;
+            // with the year dropdown) snap instead of tweening unseen; with
+            // reduce motion on, every segment snaps
+            const snapAbove = prefersReducedMotion.current ? Infinity : timelineScroll - windowHeight;
             for (const key of allActivationKeys) {
                 const target = active.has(key) ? 1 : 0;
                 if (segmentOn.get(key) !== (target === 1)) segmentOn.set(key, target === 1);
@@ -1280,6 +1287,37 @@
         return ids;
     });
 
+    // Every tooltip candidate in one list, top to bottom (Ashleé's first on
+    // the same date), for the tooltip layer's DOM order = keyboard Tab order
+    const tooltipItems = $derived(
+        renderedData
+            .flatMap((sideData) =>
+                sideData.themesData.flatMap((theme) =>
+                    theme.circles.map((circle) => ({
+                        key: `${sideData.side}-${circle.event}${circle.cy}`,
+                        sideData,
+                        theme,
+                        circle
+                    }))
+                )
+            )
+            .sort((a, b) => a.circle.cy - b.circle.cy || (a.sideData.side === "jan" ? 1 : -1))
+    );
+    // Pick dots in the same top-to-bottom order; the second dot of a pick
+    // that appears on both sides isn't a Tab stop (same event twice)
+    const pickItems = $derived.by(() => {
+        const seen = new Set();
+        return tooltipItems
+            .filter((it) => it.circle.isPick)
+            .map((it) => {
+                const focusable = !seen.has(it.circle.event);
+                seen.add(it.circle.event);
+                return { ...it, focusable };
+            });
+    });
+    // The tooltip holding keyboard focus (key from tooltipItems), kept mounted
+    let focusedTooltipKey = $state(null);
+
     const tooltipOffsets = $derived.by(() => {
         const groups = new Map();
         const centerItems = [];
@@ -1384,6 +1422,32 @@
     });
 </script>
 
+{#snippet timelineCircle(sideData, theme, circle, focusable)}
+    <Circle
+        {circle}
+        {focusable}
+        fill={theme.themeColor}
+        centerX={svgWidth / 2}
+        progress={progressOf(circle.pullKey)}
+        {hoveredEventName}
+        isDimmed={isThemeDimmed(theme.themeName)}
+        isFilteredOut={isFilteredOut(theme.themeName)}
+        isPick={circle.isPick}
+        pickLetter={circle.pickLetter}
+        nearView={circle.isPick && isNearView(circle.cy) && !(circle.isCenterMatch && sideData.side === "jan")}
+        isPlayingAudio={currentPlayingAudioCircleId === (circle.event + circle.cy)}
+        onclick={circle.isPick ? () => handlePickClick(circle, theme.themeColor) : undefined}
+        onhover={circle.isPick ? () => {
+            hoveredId = circle.event + circle.cy;
+            hoveredEventName = circle.event;
+        } : undefined}
+        onleave={circle.isPick ? () => {
+            hoveredId = null;
+            hoveredEventName = null;
+        } : undefined}
+    />
+{/snippet}
+
 <svelte:window bind:scrollY bind:innerHeight={windowHeight} onresize={measureStableHeight} />
 
 <!-- Blowout overlay: expands via clip-path from center when a pick event fires -->
@@ -1467,51 +1531,56 @@
             <Instructions
                 index={instructionsIndex}
             />
-            {#each renderedData as sideData}
-                {#each sideData.themesData as theme}
-                    {#each theme.circles as circle (circle.event + circle.cy)}
-                        {@const uniqueId = circle.event + circle.cy}
-                        {@const isSplit = splitEventIds.has(uniqueId)}
-                        <!-- Past the reveal line a fully pulled dot is centered (or about
-                             to be: its segment flips a tick later). Deciding from the target
-                             keeps Jan's copy from mounting for that tick and vanishing again -->
-                        {@const isCenter =
-                            isSplit ||
-                            Math.abs(circle.cx - svgWidth / 2) < 1 ||
-                            (circle.cy <= tooltipRevealY &&
-                                Math.abs(circle.laneX + circle.pullDx - svgWidth / 2) < 1)}
-                        <!-- A centered tooltip (queernection, centered pick, or collapsed
-                             split event) has a dot on both sides; show it once, from Ashleé's -->
-                        {#if !(isCenter && sideData.side === "jan") && !isFilteredOut(theme.themeName) && ((circle.cy <= tooltipRevealY && circle.cy >= tooltipKeepY) || hoveredEventName === circle.event)}
-                            <Tooltip
-                                circle={isSplit ? { ...circle, cx: svgWidth / 2 } : circle}
-                                dotCx={circle.cx}
-                                maxWidth={isCenter ? null : sideTooltipMaxWidth(sideData.side, circle.cx)}
-                                {sideData}
-                                fill={theme.themeColor}
-                                {isCenter}
-                                {uniqueId}
-                                dy={tooltipOffsets[uniqueId]?.dy ?? 0}
-                                below={tooltipOffsets[uniqueId]?.below ?? false}
-                                onmeasure={(h, w) => {
-                                    if (tooltipHeights[uniqueId] !== h) tooltipHeights[uniqueId] = h;
-                                    if (w && tooltipWidths[uniqueId] !== w) tooltipWidths[uniqueId] = w;
-                                }}
-                                {hoveredId}
-                                {hoveredEventName}
-                                isPick={circle.isPick}
-                                onhover={() => {
-                                    hoveredId = circle.event + circle.cy;
-                                    hoveredEventName = circle.event;
-                                }}
-                                onleave={() => {
-                                    hoveredId = null;
-                                    hoveredEventName = null;
-                                }}
-                            />
-                        {/if}
-                    {/each}
-                {/each}
+            <!-- One flat list in top-to-bottom order (tooltipItems), so Tab moves
+                 down the timeline instead of jumping between sides and themes -->
+            {#each tooltipItems as { key, sideData, theme, circle } (key)}
+                {@const uniqueId = circle.event + circle.cy}
+                {@const isSplit = splitEventIds.has(uniqueId)}
+                <!-- Past the reveal line a fully pulled dot is centered (or about
+                     to be: its segment flips a tick later). Deciding from the target
+                     keeps Jan's copy from mounting for that tick and vanishing again -->
+                {@const isCenter =
+                    isSplit ||
+                    Math.abs(circle.cx - svgWidth / 2) < 1 ||
+                    (circle.cy <= tooltipRevealY &&
+                        Math.abs(circle.laneX + circle.pullDx - svgWidth / 2) < 1)}
+                <!-- A centered tooltip (queernection, centered pick, or collapsed
+                     split event) has a dot on both sides; show it once, from Ashleé's.
+                     A tooltip with keyboard focus stays, even outside the window. -->
+                {#if !(isCenter && sideData.side === "jan") && !isFilteredOut(theme.themeName) && ((circle.cy <= tooltipRevealY && circle.cy >= tooltipKeepY) || hoveredEventName === circle.event || focusedTooltipKey === key)}
+                    <Tooltip
+                        circle={isSplit ? { ...circle, cx: svgWidth / 2 } : circle}
+                        dotCx={circle.cx}
+                        maxWidth={isCenter ? null : sideTooltipMaxWidth(sideData.side, circle.cx)}
+                        {sideData}
+                        fill={theme.themeColor}
+                        {isCenter}
+                        {uniqueId}
+                        dy={tooltipOffsets[uniqueId]?.dy ?? 0}
+                        below={tooltipOffsets[uniqueId]?.below ?? false}
+                        onmeasure={(h, w) => {
+                            if (tooltipHeights[uniqueId] !== h) tooltipHeights[uniqueId] = h;
+                            if (w && tooltipWidths[uniqueId] !== w) tooltipWidths[uniqueId] = w;
+                        }}
+                        {hoveredId}
+                        {hoveredEventName}
+                        isPick={circle.isPick}
+                        onhover={() => {
+                            hoveredId = circle.event + circle.cy;
+                            hoveredEventName = circle.event;
+                        }}
+                        onleave={() => {
+                            hoveredId = null;
+                            hoveredEventName = null;
+                        }}
+                        onfocuschange={(focused) => {
+                            // Keyboard focus counts as hover: highlights the event
+                            focusedTooltipKey = focused ? key : null;
+                            hoveredId = focused ? uniqueId : null;
+                            hoveredEventName = focused ? circle.event : null;
+                        }}
+                    />
+                {/if}
             {/each}
         </div>
 
@@ -1583,39 +1652,29 @@
                             {/if}
                         {/each}
 
-                        <!-- Circles rendered on top -->
+                        <!-- Circles rendered on top (picks are drawn separately below) -->
                         {#each sideData.themesData as theme, themeIndex (theme.themeName)}
                             {#if themeIndex !== -1}
                                 <g class="circles-{sideData.side}-{theme.themeName}">
                                     {#each theme.circles as circle}
-                                        <Circle
-                                            {circle}
-                                            fill={theme.themeColor}
-                                            centerX={svgWidth / 2}
-                                            progress={progressOf(circle.pullKey)}
-                                            {hoveredEventName}
-                                            isDimmed={isThemeDimmed(theme.themeName)}
-                                            isFilteredOut={isFilteredOut(theme.themeName)}
-                                            isPick={circle.isPick}
-                                            pickLetter={circle.pickLetter}
-                                            nearView={circle.isPick && isNearView(circle.cy) && !(circle.isCenterMatch && sideData.side === "jan")}
-                                            isPlayingAudio={currentPlayingAudioCircleId === (circle.event + circle.cy)}
-                                            onclick={circle.isPick ? () => handlePickClick(circle, theme.themeColor) : undefined}
-                                            onhover={circle.isPick ? () => {
-                                                hoveredId = circle.event + circle.cy;
-                                                hoveredEventName = circle.event;
-                                            } : undefined}
-                                            onleave={circle.isPick ? () => {
-                                                hoveredId = null;
-                                                hoveredEventName = null;
-                                            } : undefined}
-                                        />                                          
+                                        {#if !circle.isPick}
+                                            {@render timelineCircle(sideData, theme, circle, true)}
+                                        {/if}
                                     {/each}
                                 </g>
                             {/if}
                         {/each}
                     </g>
                 {/each}
+
+                <!-- Pick dots (the ones that open a blowout) in one group, top to
+                     bottom, so keyboard Tab moves down the timeline. A centered pick
+                     has a dot on each side; only the first is a Tab stop. -->
+                <g class="circles-picks">
+                    {#each pickItems as { key, sideData, theme, circle, focusable } (key)}
+                        {@render timelineCircle(sideData, theme, circle, focusable)}
+                    {/each}
+                </g>
             </svg>
         {/if}
         <div class="outro-wrapper" style="top: {svgHeight}px;" bind:clientHeight={outroHeight}>

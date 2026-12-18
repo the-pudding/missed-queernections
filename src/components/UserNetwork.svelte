@@ -1,6 +1,6 @@
 <script>
 	import * as d3 from "d3";
-	import { spring } from "svelte/motion";
+	import { spring, prefersReducedMotion } from "svelte/motion";
 	import { springy } from "$actions/springy.js";
 	import { addedEvents, userId, visitors, colors } from "$runes/misc.svelte.js";
 	import { getRecentVisitors } from "$utils/database.js";
@@ -368,6 +368,8 @@
 		let rafId;
 
 		function tick(t) {
+			// Reduce motion: nodes sit still instead of drifting
+			const drift = prefersReducedMotion.current ? 0 : DRIFT_AMOUNT;
 			nodeSprings.forEach((s, i) => {
 				if (i === 0) return;
 				const target = nodeTargets.get(i);
@@ -376,10 +378,10 @@
 
 				const x =
 					target.x +
-					Math.sin(t * DRIFT_SPEED * phase.freqX + phase.phaseX) * DRIFT_AMOUNT;
+					Math.sin(t * DRIFT_SPEED * phase.freqX + phase.phaseX) * drift;
 				const y =
 					target.y +
-					Math.sin(t * DRIFT_SPEED * phase.freqY + phase.phaseY) * DRIFT_AMOUNT;
+					Math.sin(t * DRIFT_SPEED * phase.freqY + phase.phaseY) * drift;
 
 				s.x.set(x);
 				s.y.set(y);

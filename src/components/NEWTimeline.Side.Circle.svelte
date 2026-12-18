@@ -15,7 +15,8 @@
         onleave,
         hoveredEventName,
         isPlayingAudio = false,
-        onclick = undefined
+        onclick = undefined,
+        focusable = true // false: still clickable, but not a Tab stop (duplicate of another dot)
     } = $props();
 
     let isHoveredAcrossTimeline = $derived(hoveredEventName === circle.event);
@@ -50,7 +51,8 @@
     class:is-filtered-out={isFilteredOut}
     role={isInteractive ? "button" : "presentation"}
     aria-label={isInteractive ? `Open more about ${circle.event}` : undefined}
-    tabindex={isInteractive ? 0 : undefined}
+    tabindex={isInteractive ? (focusable ? 0 : -1) : undefined}
+    aria-hidden={isInteractive && !focusable ? "true" : undefined}
     onclick={isInteractive ? onclick : undefined}
     onkeydown={isInteractive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onclick?.(); } } : undefined}
     onmouseenter={isFilteredOut ? undefined : onhover}
