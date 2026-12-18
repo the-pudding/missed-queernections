@@ -196,8 +196,10 @@
         pointer-events: none;
     }
 
+    /* 0.5 keeps dimmed tooltips readable: white on gray-900 at 0.5 is
+       4.9:1 (WCAG AA needs 4.5:1); 0.2 was 1.8:1 */
     .html-tooltip.is-dimmed {
-        opacity: 0.2;
+        opacity: 0.5;
         transition: opacity 300ms ease;
     }
 

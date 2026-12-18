@@ -518,8 +518,9 @@
 		pointer-events: none;
 	}
 
+	/* 0.5 keeps the dimmed name readable: 4.9:1 text on plate (0.4 was 3.5:1) */
 	.name.dimmed {
-		filter: brightness(0.4);
+		filter: brightness(0.5);
 	}
 
 	#key {
@@ -577,7 +578,9 @@
 		flex: 1;
 		height: 4px;
 		border-radius: 2px;
-		background-color: var(--color-gray-800);
+		/* gray-600: the empty bars at 3.4:1 against the page (WCAG asks 3:1
+		   for graphics like this); gray-800 was 1.5:1 */
+		background-color: var(--color-gray-600);
 		overflow: hidden;
 	}
 
