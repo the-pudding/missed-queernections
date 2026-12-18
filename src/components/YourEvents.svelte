@@ -29,6 +29,54 @@
         hasClickedToggle = true;
     }
 
+    // ─── ACCESSIBILITY ─────────────────────────────────────────────────────
+    // Off screen (before step 9): the whole drawer is inert, so screen readers
+    // and Tab skip it. Closed: only the toggle is reachable. Open: it acts as
+    // a modal dialog: focus moves to its heading, the timeline behind it is
+    // inert, Tab cycles inside it, and Escape (or the toggle) closes it with
+    // focus back on the toggle.
+    const offscreen = $derived(index < 9 && !atEnd && !blowoutOpen);
+    let wrapperEl = $state(null);
+    let toggleEl = $state(null);
+    let headingEl = $state(null);
+
+    $effect(() => {
+        if (!listVisible) return;
+        const page = document.getElementById("timeline");
+        if (page) page.inert = true;
+        headingEl?.focus({ preventScroll: true });
+        return () => {
+            if (page) page.inert = false;
+        };
+    });
+
+    function closeList() {
+        listVisible = false;
+        toggleEl?.focus({ preventScroll: true });
+    }
+
+    function handleKeydown(e) {
+        if (!listVisible) return;
+        if (e.key === "Escape") {
+            e.preventDefault();
+            closeList();
+            return;
+        }
+        if (e.key !== "Tab" || !wrapperEl) return;
+        const items = [
+            ...wrapperEl.querySelectorAll(
+                "a[href], button:not([disabled]), input, select, textarea, [tabindex]"
+            )
+        ].filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
+        if (!items.length) return;
+        const i = items.indexOf(document.activeElement);
+        const next = e.shiftKey
+            ? items[i <= 0 ? items.length - 1 : i - 1]
+            : items[i === -1 || i === items.length - 1 ? 0 : i + 1];
+        e.preventDefault();
+        next.focus();
+    }
+
     function clearAll() {
         $addedEvents = [];
         db.insert({ user_id: $userId, events: $addedEvents, famous: $famous });
@@ -82,9 +130,15 @@
     });
 </script>
 
+<svelte:window onkeydown={handleKeydown} />
+
 <div
+    bind:this={wrapperEl}
     class="events-wrapper"
-    inert={blowoutOpen}
+    inert={blowoutOpen || offscreen}
+    role={listVisible ? "dialog" : undefined}
+    aria-modal={listVisible ? "true" : undefined}
+    aria-labelledby={listVisible ? "your-events-heading" : undefined}
     class:wiggle={index == 9 && !hasClickedToggle}
     style="transform: translateY({(index < 9 && !atEnd && !blowoutOpen)
         ? '200%'
@@ -94,9 +148,15 @@
 >
     <!-- Toggle button stays anchored at the top of the screen -->
     <button
+        bind:this={toggleEl}
         class="show-toggle"
         class:list-visible={listVisible}
         onclick={toggleShow}
+        aria-expanded={listVisible}
+        aria-controls="your-events-panel"
+        aria-label={listVisible
+            ? "Back to timeline"
+            : `Your events, ${$addedEvents.length} added`}
         style="top: {listVisible ? '-0.25rem' : '-2.75rem'};"
     >
         <p>{listVisible ? "Back to Timeline" : "Your Events"}</p>
@@ -112,7 +172,11 @@
     </button>
 
     <!-- Scrollable content viewport -->
-    <div class="scroll-container">
+    <div class="scroll-container" id="your-events-panel" inert={!listVisible}>
+        <!-- Focus target on open; the visible design has no heading here -->
+        <h2 class="sr-only" id="your-events-heading" tabindex="-1" bind:this={headingEl}>
+            Your events
+        </h2>
         <div class="top-info">
             <p class="connection-count">
                 {#if $addedEvents.length === 0}
