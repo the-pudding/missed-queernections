@@ -127,10 +127,14 @@
             }
         }
 
+        // Clamped to the screen: the circle opens to 150% around this point,
+        // and from a point far off screen it would never cover the viewport
+        // (the blowout stayed invisible, with clicks falling through)
         const rect = svgEl.getBoundingClientRect();
+        const clamp = (v, max) => Math.min(Math.max(v, 0), max);
         return {
-            x: `${rect.left + cx}px`,
-            y: `${rect.top + cy}px`
+            x: `${clamp(rect.left + cx, window.innerWidth)}px`,
+            y: `${clamp(rect.top + cy, window.innerHeight)}px`
         };
     }
 
@@ -181,7 +185,13 @@
 
     // "Open more about…" in the text version: open the event's blowout as if
     // its dot had been clicked
+    // Opening from the text version can happen with the event's dot far off
+    // screen, so go through navigateToIndex, which scrolls to it first (as
+    // the mini-timeline does). Falls back to a plain open if the pick isn't
+    // in the (category-filtered) pick list.
     function openPickByName(eventName) {
+        const i = pickEvents.findIndex((p) => p.event === eventName);
+        if (i >= 0) return navigateToIndex(i);
         for (const sideData of renderedData) {
             for (const theme of sideData.themesData) {
                 const circle = theme.circles.find((c) => c.event === eventName && c.isPick);

@@ -16,7 +16,10 @@
         hoveredEventName,
         isPlayingAudio = false,
         onclick = undefined,
-        focusable = true // false: still clickable, but not a Tab stop (duplicate of another dot)
+        // false: the duplicate dot of a pick shown on both sides. Still
+        // clickable, but hidden from screen readers and never focused, not
+        // even by a click (a focused aria-hidden element is blocked by browsers)
+        focusable = true
     } = $props();
 
     let isHoveredAcrossTimeline = $derived(hoveredEventName === circle.event);
@@ -49,9 +52,9 @@
     class:is-dimmed={isDimmed}
     class:is-pick={isInteractive}
     class:is-filtered-out={isFilteredOut}
-    role={isInteractive ? "button" : "presentation"}
-    aria-label={isInteractive ? `Open more about ${circle.event}` : undefined}
-    tabindex={isInteractive ? (focusable ? 0 : -1) : undefined}
+    role={isInteractive && focusable ? "button" : "presentation"}
+    aria-label={isInteractive && focusable ? `Open more about ${circle.event}` : undefined}
+    tabindex={isInteractive && focusable ? 0 : undefined}
     aria-hidden={isInteractive && !focusable ? "true" : undefined}
     onclick={isInteractive ? onclick : undefined}
     onkeydown={isInteractive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onclick?.(); } } : undefined}

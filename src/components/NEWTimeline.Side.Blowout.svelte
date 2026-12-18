@@ -723,6 +723,21 @@
         transform: scale(1.1) translateY(-50%);
     }
 
+    /* Touch: a 44px tap target centered on the button (30px, or smaller on
+       narrow screens), without changing its look */
+    @media (pointer: coarse) {
+        .add-btn::before {
+            content: "";
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 44px;
+            height: 44px;
+            transform: translate(-50%, -50%);
+            border-radius: 50%;
+        }
+    }
+
     .add-btn svg line {
         fill: var(--color-fg);
     }
@@ -874,7 +889,20 @@
         gap: 0.5rem;
     }
 
+    /* Touch: the arrows (the only way to move between events on a phone)
+       and Close get 44px tap targets; the visible size stays the same */
+    @media (pointer: coarse) {
+        .mini-arrow::before,
+        .close-button::before {
+            content: "";
+            position: absolute;
+            inset: -2px;
+            border-radius: inherit;
+        }
+    }
+
     .close-button {
+        position: relative;
         background: var(--color-fg);
         border: none;
         padding: 0.8rem 1.2rem 0.8rem 1rem;
@@ -966,6 +994,7 @@
     }
 
     .mini-arrow {
+        position: relative;
         background: white;
         border: none;
         border-radius: 50%;
@@ -1032,6 +1061,15 @@
         z-index: 1;
         pointer-events: none;
         transition: top 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Mouse users can still click the 12px dots: an invisible 24px target
+       (the WCAG minimum) around each one */
+    .mini-dot::before {
+        content: "";
+        position: absolute;
+        inset: -8px;
+        border-radius: 50%;
     }
 
     .mini-dot {

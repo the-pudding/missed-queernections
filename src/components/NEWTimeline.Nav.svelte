@@ -688,8 +688,15 @@
 			justify-content: center;
 		}
 
+		/* Hidden visually only: with display: none the year picker would
+		   lose its accessible name ("Jump to") for screen readers */
 		label {
-			display: none;
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
 		}
 
 		.name {

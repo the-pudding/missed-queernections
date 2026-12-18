@@ -271,12 +271,19 @@
         transition: transform 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
     }
 
-    /* Invisible, larger click target around the small 14px button */
+    /* Invisible, larger click target around the small 14px button:
+       34px with a mouse (above the 24px WCAG minimum), 44px on touch */
     .add-btn::before {
         content: "";
         position: absolute;
         inset: -10px;
         border-radius: 50%;
+    }
+
+    @media (pointer: coarse) {
+        .add-btn::before {
+            inset: -15px;
+        }
     }
 
     .is-added .add-btn {
